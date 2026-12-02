@@ -23,6 +23,21 @@ interface OpenCodeTokens {
   }
 }
 
+interface OpenCodeData {
+  tokens?: OpenCodeTokens
+  modelID?: string
+  providerID?: string
+  model?: {
+    id?: string
+    modelID?: string
+    providerID?: string
+  }
+  cost?: number
+  time?: {
+    created?: number
+  }
+}
+
 function normalizeUsage(tokens: OpenCodeTokens): TokenUsage {
   const input = numeric(tokens.input)
   const output = numeric(tokens.output)
@@ -37,6 +52,7 @@ function normalizeUsage(tokens: OpenCodeTokens): TokenUsage {
     cacheRead,
     cacheWrite,
     total: numeric(tokens.total) || computedTotal,
+    estimatedCostUSD: 0,
   }
 }
 
@@ -51,7 +67,7 @@ function readDatabase(path: string, sinceMs: number): TokenEvent[] {
       if (!existingTables.has(table)) continue
       const roleFilter = table === "message"
         ? "json_extract(data, '$.role') = 'assistant'"
-        : "type = 'assistant'"
+        : "type IN ('assistant', 'compaction')"
       const rows = database.query(`
         SELECT id, time_created, data FROM ${table}
         WHERE time_created >= ? AND ${roleFilter}
@@ -60,15 +76,20 @@ function readDatabase(path: string, sinceMs: number): TokenEvent[] {
 
       for (const row of rows) {
         try {
-          const data = JSON.parse(row.data) as { tokens?: OpenCodeTokens }
-          if (!data.tokens) continue
+          const data = JSON.parse(row.data) as OpenCodeData
+          if (!data.tokens || data.providerID === "claude-agent" || data.model?.providerID === "claude-agent") continue
           const usage = normalizeUsage(data.tokens)
           if (usage.total === 0) continue
-          const timestamp = row.time_created < 100_000_000_000
-            ? row.time_created * 1000
-            : row.time_created
+          const created = data.time?.created ?? row.time_created
+          const timestamp = created < 100_000_000_000 ? created * 1000 : created
           if (timestamp < sinceMs) continue
-          events.push({ id: row.id, timestamp, usage })
+          events.push({
+            id: row.id,
+            timestamp,
+            usage,
+            model: data.model?.id ?? data.model?.modelID ?? data.modelID,
+            recordedCostUSD: data.cost,
+          })
         } catch {
           continue
         }
@@ -103,5 +124,5 @@ export async function collectOpenCodeUsage(options: CollectorOptions = {}): Prom
     }
   }
 
-  return summarizeAgent("OpenCode", existing.length, [...events.values()], now, warnings)
+  return summarizeAgent("OpenCode", existing.length, [...events.values()], now, warnings, options.pricing)
 }

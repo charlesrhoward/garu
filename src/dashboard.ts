@@ -7,7 +7,7 @@ import {
   type TextOptions,
 } from "@opentui/core"
 import { collectStandupData } from "./data"
-import { cachedShare, formatInteger, formatLocalTime, formatTokens, padEnd, padStart, truncate } from "./format"
+import { cachedShare, formatCurrency, formatInteger, formatLocalTime, formatTokens, padEnd, padStart, truncate } from "./format"
 import { PERIODS, type StandupData, type TokenUsage } from "./types"
 
 const colors = {
@@ -90,6 +90,7 @@ export async function runDashboard(): Promise<void> {
   const prsCard = createCard("PRs merged")
   const tokensCard = createCard("Total tokens")
   const outputCard = createCard("Output tokens")
+  const costCard = createCard("Estimated cost")
   const cacheCard = createCard("Cached tokens")
 
   const content = box({ flexGrow: 1, minHeight: 14, flexDirection: "row", gap: 1 })
@@ -180,8 +181,11 @@ export async function runDashboard(): Promise<void> {
     prsCard.value.fg = colors.accent
     tokensCard.value.content = usageText(usage)
     outputCard.value.content = formatTokens(usage.output)
+    costCard.value.content = data.tokens.pricingSource
+      ? `${formatCurrency(usage.estimatedCostUSD)}${data.tokens.unpricedModels.length > 0 ? "+" : ""}`
+      : "—"
     cacheCard.value.content = `${cachedShare(usage)}%`
-    for (const card of [prsCard, tokensCard, outputCard, cacheCard]) {
+    for (const card of [prsCard, tokensCard, outputCard, costCard, cacheCard]) {
       card.hint.content = period.label.toLowerCase()
     }
     accountText.content = data.github
@@ -207,8 +211,12 @@ export async function runDashboard(): Promise<void> {
     })
 
     const compact = renderer.terminalWidth < 100
-    agentHeader.content = compact ? "AGENT           TOTAL    OUTPUT" : "AGENT           TOTAL    OUTPUT  CACHED"
-    divider.content = "─".repeat(compact ? 34 : 42)
+    agentHeader.content = compact ? "AGENT           TOTAL    OUTPUT     COST" : "AGENT           TOTAL    OUTPUT     COST  CACHED"
+    divider.content = "─".repeat(compact ? 39 : 50)
+    const costText = (cost: number, unpricedModels: string[]) => {
+      if (!data.tokens.pricingSource || (cost === 0 && unpricedModels.length > 0)) return "—"
+      return `${formatCurrency(cost)}${unpricedModels.length > 0 ? "+" : ""}`
+    }
     data.tokens.agents.forEach((agent, index) => {
       const line = agentLines[index]
       if (!line) return
@@ -217,16 +225,18 @@ export async function runDashboard(): Promise<void> {
       line.content = offline
         ? `${padEnd(agent.agent, 12)}  no local source`
         : compact
-          ? `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 8)}  ${padStart(formatTokens(agentUsage.output), 8)}`
-          : `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 8)}  ${padStart(formatTokens(agentUsage.output), 8)}  ${padStart(`${cachedShare(agentUsage)}%`, 6)}`
+          ? `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 7)}  ${padStart(formatTokens(agentUsage.output), 7)}  ${padStart(costText(agentUsage.estimatedCostUSD, agent.unpricedModels), 7)}`
+          : `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 8)}  ${padStart(formatTokens(agentUsage.output), 8)}  ${padStart(costText(agentUsage.estimatedCostUSD, agent.unpricedModels), 8)}  ${padStart(`${cachedShare(agentUsage)}%`, 6)}`
       line.fg = offline ? colors.faint : colors.text
     })
     agentTotal.content = compact
-      ? `${padEnd("Total", 12)}  ${padStart(usageText(usage), 8)}  ${padStart(formatTokens(usage.output), 8)}`
-      : `${padEnd("Total", 12)}  ${padStart(usageText(usage), 8)}  ${padStart(formatTokens(usage.output), 8)}  ${padStart(`${cachedShare(usage)}%`, 6)}`
+      ? `${padEnd("Total", 12)}  ${padStart(usageText(usage), 7)}  ${padStart(formatTokens(usage.output), 7)}  ${padStart(costText(usage.estimatedCostUSD, data.tokens.unpricedModels), 7)}`
+      : `${padEnd("Total", 12)}  ${padStart(usageText(usage), 8)}  ${padStart(formatTokens(usage.output), 8)}  ${padStart(costText(usage.estimatedCostUSD, data.tokens.unpricedModels), 8)}  ${padStart(`${cachedShare(usage)}%`, 6)}`
     cacheText.content = `${formatTokens(usage.cacheRead + usage.cacheWrite)} cached · included in total`
     const sources = data.tokens.agents.reduce((total, agent) => total + agent.sources, 0)
-    sourceText.content = `${sources} local sources · rolling window`
+    const pricingNote = data.tokens.pricingSource ? `${data.tokens.pricingSource} estimate` : "pricing unavailable"
+    const unpricedNote = data.tokens.unpricedModels.length > 0 ? ` · ${data.tokens.unpricedModels.length} unpriced` : ""
+    sourceText.content = `${sources} sources · ${pricingNote}${unpricedNote}`
     statusText.content = data.warnings.length > 0
       ? `${data.warnings.length} warning${data.warnings.length === 1 ? "" : "s"} · --json for details`
       : `updated ${formatLocalTime(data.generatedAt)}`

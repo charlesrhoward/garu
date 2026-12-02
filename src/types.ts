@@ -13,12 +13,44 @@ export interface TokenUsage {
   cacheRead: number
   cacheWrite: number
   total: number
+  estimatedCostUSD: number
+}
+
+export interface PricingRate {
+  input: number
+  output: number
+  cacheRead?: number
+  cacheWrite?: number
+  cacheWrite1h?: number
+  longInput?: number
+  longOutput?: number
+  longCacheRead?: number
+  longCacheWrite?: number
+  longCacheWrite1h?: number
+  fastMultiplier?: number
+  flexMultiplier?: number
+  ultrafastMultiplier?: number
+}
+
+export interface PricingTable {
+  source: string
+  fetchedAt: string
+  rates: Record<string, PricingRate>
+  aliases: Record<string, string>
 }
 
 export interface TokenEvent {
   id: string
   timestamp: number
   usage: TokenUsage
+  model?: string
+  recordedCostUSD?: number
+  cacheWrite1h?: number
+  cacheWriteSplit?: boolean
+  speed?: "standard" | "fast" | "flex" | "ultrafast"
+  dedupeKey?: string
+  sessionId?: string
+  isSidechain?: boolean
 }
 
 export interface AgentUsage {
@@ -27,6 +59,7 @@ export interface AgentUsage {
   last24Hours: TokenUsage
   last7Days: TokenUsage
   last30Days: TokenUsage
+  unpricedModels: string[]
   warnings: string[]
 }
 
@@ -35,6 +68,9 @@ export interface TokenMetrics {
   last7Days: TokenUsage
   last30Days: TokenUsage
   agents: AgentUsage[]
+  pricingSource: string | null
+  unpricedModels: string[]
+  warnings: string[]
 }
 
 export interface RepositoryShipping {
@@ -67,4 +103,5 @@ export interface CollectorOptions {
   now?: Date
   homeDir?: string
   env?: Record<string, string | undefined>
+  pricing?: PricingTable
 }

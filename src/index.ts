@@ -23,6 +23,9 @@ DATA
   Merged PRs authored by the active GitHub CLI account (@me).
   Tokens from Claude Code, Codex, and OpenCode local logs. Cached tokens
   are included. Repeated Claude messages and Codex snapshots are deduplicated.
+  Estimated USD costs use recorded costs when present and LiteLLM model prices
+  otherwise. JSON includes estimatedCostUSD and unpricedModels for every window.
+  Set STANDUP_PRICING_OFFLINE=1 to use only cached prices.
 
 LOCAL SOURCE OVERRIDES (colon-separated)
   STANDUP_CLAUDE_DIRS   Claude profile directories; default: ~/.claude*

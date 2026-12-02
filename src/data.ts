@@ -12,7 +12,7 @@ export async function collectStandupData(options: CollectorOptions = {}): Promis
     ),
     collectTokenUsage(options),
   ])
-  const warnings = tokens.agents.flatMap((agent) => agent.warnings)
+  const warnings = [...tokens.warnings, ...tokens.agents.flatMap((agent) => agent.warnings)]
   if (githubResult.warning) warnings.push(githubResult.warning)
   if (githubResult.github?.truncated) {
     warnings.push("GitHub: the 30-day result reached the 1,000 PR search limit")

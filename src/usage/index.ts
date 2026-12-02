@@ -1,3 +1,4 @@
+import { loadPricing } from "../pricing"
 import type { AgentUsage, CollectorOptions, TokenMetrics } from "../types"
 import { collectClaudeUsage } from "./claude"
 import { collectCodexUsage } from "./codex"
@@ -12,12 +13,16 @@ const collectors = [
 
 export async function collectTokenUsage(options: CollectorOptions = {}): Promise<TokenMetrics> {
   const now = options.now ?? new Date()
+  const pricingResult = options.pricing
+    ? { pricing: options.pricing, warnings: [] }
+    : await loadPricing(options)
+  const collectorOptions = { ...options, pricing: pricingResult.pricing ?? undefined }
   const agents = await Promise.all(
     collectors.map(async ([agent, collect]): Promise<AgentUsage> => {
       try {
-        return await collect(options)
+        return await collect(collectorOptions)
       } catch (error) {
-        return summarizeAgent(agent, 0, [], now, [(error as Error).message])
+        return summarizeAgent(agent, 0, [], now, [(error as Error).message], pricingResult.pricing ?? undefined)
       }
     }),
   )
@@ -31,5 +36,13 @@ export async function collectTokenUsage(options: CollectorOptions = {}): Promise
     addUsage(last30Days, agent.last30Days)
   }
 
-  return { last24Hours, last7Days, last30Days, agents }
+  return {
+    last24Hours,
+    last7Days,
+    last30Days,
+    agents,
+    pricingSource: pricingResult.pricing?.source ?? null,
+    unpricedModels: [...new Set(agents.flatMap((agent) => agent.unpricedModels))].sort(),
+    warnings: pricingResult.warnings,
+  }
 }

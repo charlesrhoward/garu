@@ -15,6 +15,13 @@ export function formatInteger(value: number): string {
   return integer.format(value)
 }
 
+export function formatCurrency(value: number): string {
+  if (value >= 1000) return `$${integer.format(Math.round(value))}`
+  if (value >= 100) return `$${value.toFixed(0)}`
+  if (value >= 10) return `$${value.toFixed(1)}`
+  return `$${value.toFixed(2)}`
+}
+
 export function formatLocalTime(iso: string): string {
   return new Date(iso).toLocaleString("en-US", {
     month: "short",
