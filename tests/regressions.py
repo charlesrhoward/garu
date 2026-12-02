@@ -588,6 +588,14 @@ class CLI(unittest.TestCase):
             detail = report["last30Days"]["topRepositories"]
             self.assertEqual(len(detail), int(detail_available))
 
+    def test_completed_details_can_be_newer_than_the_headline_snapshot(self):
+        self.search_stub()
+        self.github_counts(0, 0, 0)
+        github = self.report()["github"]
+        self.assertFalse(github["truncated"])
+        self.assertEqual(github["last30Days"]["mergedPrs"], 0)
+        self.assertEqual(github["last30Days"]["topRepositories"][0]["mergedPrs"], 1)
+
     def test_shipping(self):
         for count, repeat, truncated in [
             (1, False, False),

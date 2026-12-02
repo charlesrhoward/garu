@@ -379,9 +379,7 @@ pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
     let [mut day, mut week, mut month] = [1, 7, 30]
         .map(|days| summarize_window(&result.pull_requests, now_ms - days * DAY_MS, now_ms));
     let totals_exact = totals.is_some() || !result.truncated;
-    let mut truncated = result.truncated;
     if let Some(totals) = totals {
-        truncated |= month.merged_prs != totals.month.issue_count;
         day.merged_prs = totals.day.issue_count;
         week.merged_prs = totals.week.issue_count;
         month.merged_prs = totals.month.issue_count;
@@ -392,7 +390,7 @@ pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
         last7_days: week,
         last30_days: month,
         totals_exact,
-        truncated,
+        truncated: result.truncated,
         source: result.source.to_string(),
     })
 }
