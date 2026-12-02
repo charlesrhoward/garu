@@ -649,7 +649,8 @@ class CLI(unittest.TestCase):
                 if time.monotonic() > end:
                     self.fail(f"{width}x{height}\n{screen}")
                 time.sleep(0.05)
-            self.assertGreaterEqual(screen.count("$9.00"), 3, screen)
+            self.assertGreaterEqual(screen.count("$9.00"), 2, screen)
+            self.assertRegex(screen, "[█▀▄]")
             self.assertNotIn("No merged", screen)
             self.assertRegex(screen, r"(?m)^\s*garu\s")
             self.assertIn("COST", screen)
@@ -690,6 +691,45 @@ class CLI(unittest.TestCase):
         if not IS_BUN:
             self.assertTrue("org/r9" in screen or "more · see --json" in screen, screen)
         tmux("send-keys", "q")
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux needed for popup fixture")
+    def test_compact_dashboard(self):
+        self.log(self.projects, [claude(100, costUSD=9)])
+        tmux = self.terminal([*COMMAND, "--compact"])
+
+        def screen():
+            return subprocess.check_output([*tmux, "capture-pane", "-p"], text=True)
+
+        def send(*args):
+            subprocess.run([*tmux, *args], check=True)
+
+        self.until(lambda: "c expand" in screen() and "syncing" not in screen())
+        labels = ("PRs merged", "Total tokens", "Output tokens", "Estimated cost")
+        for width, height in [(64, 14), (32, 6), (60, 2)]:
+            send("resize-window", "-x", str(width), "-y", str(height))
+
+            def resized():
+                pane = screen()
+                return (
+                    len(pane.splitlines()) == height
+                    and all(label in pane for label in labels)
+                    and ("█" if height == 14 else "$9.00") in pane
+                )
+
+            self.until(resized)
+            self.assertNotIn("Shipping ·", screen())
+        send("send-keys", "2")
+        send("resize-window", "-x", "100", "-y", "24")
+        self.until(lambda: "c expand" in screen() and "7 days" in screen())
+        send("send-keys", "c")
+        self.until(lambda: "Shipping · 7 days" in screen())
+        send("resize-window", "-x", "64", "-y", "14")
+        self.until(lambda: "Shipping ·" not in screen())
+        send("resize-window", "-x", "100", "-y", "24")
+        self.until(lambda: "Shipping · 7 days" in screen())
+        send("send-keys", "c")
+        self.until(lambda: "c expand" in screen() and "Shipping ·" not in screen())
+        send("send-keys", "q")
 
     @unittest.skipUnless(
         shutil.which("tmux"), "tmux needed for startup failure fixture"
