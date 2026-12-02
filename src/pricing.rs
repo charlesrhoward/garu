@@ -84,6 +84,15 @@ fn normalize_rates(
             .collect();
         if entry.input_cost_per_token_above_200k_tokens.is_some()
             || entry.output_cost_per_token_above_200k_tokens.is_some()
+            || entry
+                .cache_read_input_token_cost_above_200k_tokens
+                .is_some()
+            || entry
+                .cache_creation_input_token_cost_above_200k_tokens
+                .is_some()
+            || entry
+                .cache_creation_input_token_cost_above_1hr_above_200k_tokens
+                .is_some()
         {
             thresholds.push(200000);
         }
@@ -210,6 +219,8 @@ pub fn load_pricing(options: &CollectorOptions) -> PricingResult {
     }
 }
 
+// Fallback for older cached prices, retained from the Bun CLI at fef79f2.
+// Explicit LiteLLM tier prices and provider multipliers take precedence.
 fn codex_speed_multipliers(model: &str) -> Option<(Option<f64>, Option<f64>, Option<f64>)> {
     match model {
         "gpt-6-astra" | "gpt-6.1-sol" => Some((Some(2.0), Some(0.5), Some(6.0))),
@@ -285,32 +296,42 @@ pub fn estimate_event_cost(event: &TokenEvent, pricing: Option<&PricingTable>) -
     } else {
         &rate.thresholds
     };
-    let threshold = thresholds.iter().copied().filter(|&n| context > n).max();
-    let suffix = threshold
+    let suffixes: Vec<_> = thresholds
+        .iter()
+        .copied()
+        .rev()
+        .filter(|&n| context > n)
         .map(|n| {
-            if n % 1000 == 0 {
+            let suffix = if n % 1000 == 0 {
                 format!("_above_{}k_tokens", n / 1000)
             } else {
                 format!("_above_{n}_tokens")
-            }
+            };
+            (n, suffix)
         })
-        .unwrap_or_default();
+        .collect();
     let price = |field: &str, base: f64, legacy: Option<f64>| {
-        let standard = rate
-            .variants
-            .get(&format!("{field}{suffix}"))
-            .copied()
-            .or(legacy.filter(|_| threshold == Some(200000)))
-            .unwrap_or(base);
-        if tier.is_empty() {
-            return standard;
+        if !tier.is_empty() {
+            // Each service tier can have its own threshold schedule. For example,
+            // GPT-5.4 has 272k standard and flex rates, and a flat priority rate.
+            if let Some(explicit) = suffixes
+                .iter()
+                .find_map(|(_, suffix)| rate.variants.get(&format!("{field}{suffix}_{tier}")))
+                .or_else(|| rate.variants.get(&format!("{field}_{tier}")))
+            {
+                return *explicit;
+            }
         }
-        let explicit = rate.variants.get(&format!("{field}_{tier}")).copied();
-        rate.variants
-            .get(&format!("{field}{suffix}_{tier}"))
-            .copied()
-            .or(explicit)
-            .unwrap_or(standard * multiplier)
+        let standard = suffixes
+            .iter()
+            .find_map(|(n, suffix)| {
+                rate.variants
+                    .get(&format!("{field}{suffix}"))
+                    .copied()
+                    .or(legacy.filter(|_| *n == 200000))
+            })
+            .unwrap_or(base);
+        standard * multiplier
     };
     Some(
         usage.input as f64 * price("input_cost_per_token", rate.input, rate.long_input)

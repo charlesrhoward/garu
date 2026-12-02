@@ -364,6 +364,39 @@ class CLI(unittest.TestCase):
                 report["tokens"]["last24Hours"]["estimatedCostUSD"], expected
             )
 
+    def test_component_thresholds(self):
+        self.serve_prices(
+            {
+                "known": dict(
+                    input_cost_per_token=0.00001,
+                    output_cost_per_token=0.00002,
+                    input_cost_per_token_above_200k_tokens=0.00002,
+                    output_cost_per_token_above_272k_tokens=0.00006,
+                    input_cost_per_token_priority=0.00003,
+                    output_cost_per_token_priority=0.00005,
+                )
+            }
+        )
+        self.cache.unlink()
+        for tier, cost in [
+            ("standard", 300000 * 0.00002 + 100 * 0.00006),
+            ("priority", 300000 * 0.00003 + 100 * 0.00005),
+        ]:
+            settings = dict(
+                type="event_msg",
+                payload=dict(
+                    type="thread_settings_applied",
+                    thread_settings=dict(model="known", service_tier=tier),
+                ),
+            )
+            self.log(
+                self.sessions,
+                [settings, snapshot(dict(input_tokens=300000, output_tokens=100))],
+            )
+            self.assertAlmostEqual(
+                self.agent(1)["last24Hours"]["estimatedCostUSD"], cost
+            )
+
     def test_write_failure_and_empty_feed(self):
         feed = {"known": dict(input_cost_per_token=0.02, output_cost_per_token=0.02)}
         self.serve_prices(feed)
@@ -538,7 +571,9 @@ class CLI(unittest.TestCase):
             for key in ["last24Hours", "last7Days", "last30Days"]:
                 self.assertEqual(report["github"][key]["mergedPrs"], 1)
             self.assertEqual(report["github"]["truncated"], truncated)
-            self.assertEqual(bool(report["warnings"]), truncated)
+            self.assertEqual(
+                any(w.startswith("GitHub:") for w in report["warnings"]), truncated
+            )
 
     def test_rest_deduplication(self):
         rows = [

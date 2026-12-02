@@ -265,12 +265,14 @@ fn create_events(
 fn read_claude_file(path: &Path) -> Result<(Vec<TokenEvent>, usize)> {
     let mut events = vec![];
     let mut line_number = 0;
+    let mut invalid_records = 0;
     let skipped = read_lines(path, |line| {
         line_number += 1;
         if !line.contains("\"usage\"") || !line.contains("\"timestamp\"") {
             return;
         }
         let Ok(row) = serde_json::from_str::<ClaudeRow>(line) else {
+            invalid_records += 1;
             return;
         };
         let session_id = row
@@ -318,7 +320,7 @@ fn read_claude_file(path: &Path) -> Result<(Vec<TokenEvent>, usize)> {
             ));
         }
     })?;
-    Ok((events, skipped))
+    Ok((events, skipped + invalid_records))
 }
 
 fn parse_timestamp(timestamp: &str) -> Option<i64> {
@@ -394,7 +396,7 @@ pub fn collect_claude_usage(
                 Ok((file_events, skipped)) => {
                     if skipped > 0 {
                         warnings.lock().unwrap().push(format!(
-                            "Skipped {skipped} invalid UTF-8 lines in {}",
+                            "Skipped {skipped} invalid UTF-8 or malformed usage records in {}",
                             path.display()
                         ));
                     }

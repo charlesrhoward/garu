@@ -195,21 +195,24 @@ pub fn collect_opencode_usage(
     identities: &HashSet<String>,
 ) -> Result<AgentUsage> {
     let configured = split_configured_paths(std::env::var("STANDUP_OPENCODE_DBS").ok());
+    let explicit = !configured.is_empty();
     let databases = if configured.is_empty() {
         vec![options.home_dir.join(".local/share/opencode/opencode.db")]
     } else {
         configured
     };
-    let existing: Vec<_> = unique_paths(databases)
-        .into_iter()
-        .filter(|path| path.exists())
-        .collect();
     let mut events = HashMap::new();
     let mut warnings = vec![];
     let mut sources = 0;
-    for path in &existing {
+    for path in unique_paths(databases) {
+        if !path.exists() {
+            if explicit {
+                warnings.push(format!("OpenCode: missing database {}", path.display()));
+            }
+            continue;
+        }
         match read_database(
-            path,
+            &path,
             options.now.timestamp_millis() - 30 * DAY_MS,
             &mut warnings,
             identities,

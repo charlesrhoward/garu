@@ -126,6 +126,7 @@ fn read_codex_file(path: &Path, since_ms: i64) -> Result<(Vec<TokenEvent>, usize
     let mut current_model: Option<String> = None;
     let mut current_speed = Speed::Standard;
 
+    let mut invalid_records = 0;
     let skipped = read_lines(path, |line| {
         if !line.contains("\"usage\"")
             && !line.contains("\"token_count\"")
@@ -136,6 +137,7 @@ fn read_codex_file(path: &Path, since_ms: i64) -> Result<(Vec<TokenEvent>, usize
             return;
         }
         let Ok(row) = serde_json::from_str::<CodexRow>(line) else {
+            invalid_records += 1;
             return;
         };
         let payload = row.payload.unwrap_or_default();
@@ -315,12 +317,13 @@ fn read_codex_file(path: &Path, since_ms: i64) -> Result<(Vec<TokenEvent>, usize
             .into_values()
             .filter(|e| e.timestamp >= since_ms)
             .collect(),
-        skipped,
+        skipped + invalid_records,
     ))
 }
 
 pub fn collect_codex_usage(options: &CollectorOptions) -> Result<AgentUsage> {
     let configured = split_configured_paths(std::env::var("STANDUP_CODEX_DIRS").ok());
+    let explicit = !configured.is_empty() || std::env::var_os("CODEX_HOME").is_some();
     let profiles = if configured.is_empty() {
         vec![
             std::env::var_os("CODEX_HOME")
@@ -343,6 +346,11 @@ pub fn collect_codex_usage(options: &CollectorOptions) -> Result<AgentUsage> {
             .collect();
         if recent.iter().any(|result| result.readable) {
             *sources.lock().unwrap() += 1;
+        } else if explicit {
+            warnings.lock().unwrap().push(format!(
+                "Codex: missing or unreadable sessions in {}",
+                profile.display()
+            ));
         }
         for result in recent {
             warnings.lock().unwrap().extend(result.warnings);
@@ -353,7 +361,7 @@ pub fn collect_codex_usage(options: &CollectorOptions) -> Result<AgentUsage> {
                 Ok((file_events, skipped)) => {
                     if skipped > 0 {
                         warnings.lock().unwrap().push(format!(
-                            "Skipped {skipped} invalid UTF-8 lines in {}",
+                            "Skipped {skipped} invalid UTF-8 or malformed usage records in {}",
                             path.display()
                         ));
                     }
