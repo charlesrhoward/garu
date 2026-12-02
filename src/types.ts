@@ -89,6 +89,7 @@ export interface GitHubMetrics {
   last7Days: ShippingWindow
   last30Days: ShippingWindow
   truncated: boolean
+  source: "rest" | "graphql"
 }
 
 export interface StandupData {
