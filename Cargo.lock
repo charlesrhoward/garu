@@ -572,6 +572,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "garu"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "crossterm",
+ "nix 0.32.0",
+ "ratatui",
+ "rayon",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "shared_child",
+ "tempfile",
+ "unicode-width",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2046,25 +2065,6 @@ dependencies = [
  "libc",
  "psm",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "standup"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "crossterm",
- "nix 0.32.0",
- "ratatui",
- "rayon",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "shared_child",
- "tempfile",
- "unicode-width",
 ]
 
 [[package]]

@@ -194,7 +194,7 @@ pub fn collect_opencode_usage(
     options: &CollectorOptions,
     identities: &HashSet<String>,
 ) -> Result<AgentUsage> {
-    let configured = split_configured_paths(std::env::var("STANDUP_OPENCODE_DBS").ok());
+    let configured = split_configured_paths(std::env::var("GARU_OPENCODE_DBS").ok());
     let explicit = !configured.is_empty();
     let databases = if configured.is_empty() {
         vec![options.home_dir.join(".local/share/opencode/opencode.db")]

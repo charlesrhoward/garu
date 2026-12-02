@@ -1,9 +1,9 @@
 [package]
-name = "standup"
-version = "0.1.0"
+name = "garu"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "A terminal standup dashboard for merged pull requests and coding-agent token usage"
+description = "A terminal dashboard for merged pull requests and coding-agent token usage"
 
 [dependencies]
 anyhow = "1"

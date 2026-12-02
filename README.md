@@ -1,6 +1,6 @@
 # Garu
 
-Garu is a terminal dashboard that shows the pull requests you merged alongside your Claude Code, Codex, and OpenCode usage over the last 24 hours, 7 days, and 30 days. The dashboard and JSON report ship in one executable, `standup`.
+Garu is a terminal dashboard that shows the pull requests you merged alongside your Claude Code, Codex, and OpenCode usage over the last 24 hours, 7 days, and 30 days. Run `garu` for the interactive dashboard or `garu --json` for a report.
 
 ## Install
 
@@ -10,14 +10,16 @@ On macOS or Linux (ARM64 and x86-64), run:
 curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh
 ```
 
-The installer checks the binary's SHA-256 digest and places it in `~/.local/bin`. Add that directory to your `PATH` if needed. To choose a different directory, pass `STANDUP_INSTALL_DIR=/your/bin` to `sh`. The installer is also available at [the Vercel production URL](https://garu-install.vercel.app/install.sh).
+The installer checks the binary's SHA-256 digest and places it in `~/.local/bin`. Add that directory to your `PATH` if needed. To choose a different directory, pass `GARU_INSTALL_DIR=/your/bin` to `sh`. The installer is also available at [the Vercel production URL](https://garu-install.vercel.app/install.sh).
+
+When upgrading from 0.1.0, update scripts and shell aliases to call `garu` and use the `GARU_` prefix for configuration variables. If you use offline pricing, copy your saved `pricing.json` to `~/.cache/garu/pricing.json` or set `GARU_PRICING_CACHE` to its path.
 
 ## Use
 
 ```sh
-standup            # Open the interactive dashboard
-standup --json     # Print a report for scripts or pipelines
-standup --help     # List controls and data source overrides
+garu            # Open the interactive dashboard
+garu --json     # Print a report for scripts or pipelines
+garu --help     # List controls and data source overrides
 ```
 
 Press `1`, `2`, or `3` to switch time windows, `r` to refresh, and `q` to quit. The dashboard refreshes every five minutes.
@@ -44,7 +46,7 @@ Build all four targets from one source revision with `cargo build --release --lo
 | ARM64 Linux | `aarch64-unknown-linux-musl` |
 | x86-64 Linux | `x86_64-unknown-linux-musl` |
 
-Collect the executables under `target/<triple>/release/standup`. With Wrangler 4 on your PATH and a Cloudflare token with write access to the `garu-releases` bucket in `CLOUDFLARE_API_TOKEN`, run:
+Collect the executables under `target/<triple>/release/garu`. With Wrangler 4 on your PATH and a Cloudflare token with write access to the `garu-releases` bucket in `CLOUDFLARE_API_TOKEN`, run:
 
 ```sh
 python3 release/publish.py target
