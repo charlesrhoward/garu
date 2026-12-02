@@ -58,6 +58,7 @@ struct App {
     period: Period,
     compact: bool,
     data: Option<GaruData>,
+    last_confirmed_github: Option<GitHubMetrics>,
     busy: bool,
     error: Option<String>,
     started: Instant,
@@ -69,10 +70,37 @@ impl App {
             period: Period::default(),
             compact,
             data: None,
+            last_confirmed_github: None,
             busy: true,
             error: None,
             started: Instant::now(),
         }
+    }
+
+    fn accept_data(&mut self, data: GaruData) {
+        if let Some(github) = &data.github {
+            if github.totals_exact {
+                self.last_confirmed_github = Some(github.clone());
+            } else if self
+                .last_confirmed_github
+                .as_ref()
+                .is_some_and(|prev| prev.account != github.account)
+            {
+                self.last_confirmed_github = None;
+            }
+        }
+        self.data = Some(data);
+        self.error = None;
+    }
+
+    fn stale_prs(&self) -> bool {
+        self.last_confirmed_github.is_some()
+            && (self.error.is_some()
+                || self
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.github.as_ref())
+                    .is_none_or(|github| !github.totals_exact))
     }
 }
 
@@ -94,10 +122,7 @@ pub fn run_dashboard(compact: bool) -> Result<()> {
         while let Ok(result) = receiver.try_recv() {
             app.busy = false;
             match result {
-                Ok(data) => {
-                    app.data = Some(data);
-                    app.error = None;
-                }
+                Ok(data) => app.accept_data(data),
                 Err(error) => app.error = Some(error.to_string()),
             }
             next_refresh = Instant::now() + AUTO_REFRESH;
@@ -414,13 +439,20 @@ fn render_repositories(
         lines.push(Line::from(Span::styled(
             if window.is_none() {
                 "GitHub unavailable"
+            } else if github.is_some_and(|github| github.truncated) {
+                "Repository breakdown incomplete"
             } else {
                 "No merged pull requests in this window."
             },
             Style::default().fg(FAINT),
         )));
     }
-    let block = panel_block(format!(" Shipping · {} ", period.label()));
+    let detail = if github.is_some_and(|github| github.truncated) {
+        " · partial"
+    } else {
+        ""
+    };
+    let block = panel_block(format!(" Shipping · {}{detail} ", period.label()));
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 

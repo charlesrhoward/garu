@@ -225,6 +225,7 @@ pub struct GitHubMetrics {
     pub last24_hours: ShippingWindow,
     pub last7_days: ShippingWindow,
     pub last30_days: ShippingWindow,
+    pub totals_exact: bool,
     pub truncated: bool,
     pub source: String,
 }

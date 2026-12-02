@@ -33,7 +33,7 @@ For a floating window inside tmux, run:
 tmux display-popup -E -w 64 -h 16 'garu --compact'
 ```
 
-Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. The JSON report marks partial GitHub results with `truncated` and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
+Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. The PR card uses GitHub’s totals for each rolling window. A `partial` Shipping table means only some repository details arrived. If a refresh cannot confirm the total, the card labels the previous count `stale` when available. Small token counts include the word `tokens`, and larger counts use `k`, `m`, `b`, or `t`. The JSON report marks incomplete repository details with `truncated`, identifies confirmed PR totals with `totalsExact`, and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
 
 ## Build and test
 

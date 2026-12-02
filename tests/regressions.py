@@ -560,11 +560,41 @@ class CLI(unittest.TestCase):
             pageInfo=dict(hasNextPage=repeat, endCursor="cursor" if repeat else None),
         )
         (self.root / "search").write_text(json.dumps({"data": {"search": page}}))
+        self.github_counts(1, 1, count)
         self.gh(
-            'case "$*" in *"viewer {"*) echo me;; *"search(type"*) cat "'
-            + str(self.root / "search")
+            'case "$*" in *"viewer {"*) cat "' + str(self.root / "counts")
+            + '";; *"search(type"*) cat "' + str(self.root / "search")
             + '";; *) exit 1;; esac'
         )
+
+    def github_counts(self, day, week, month):
+        (self.root / "counts").write_text(json.dumps({"data": {
+            "viewer": {"login": "me"}, "day": {"issueCount": day},
+            "week": {"issueCount": week}, "month": {"issueCount": month},
+        }}))
+
+    def test_counts_survive_partial_and_unavailable_repository_pages(self):
+        self.search_stub(count=1373, repeat=True)
+        self.github_counts(129, 224, 1373)
+        for detail_available in (True, False):
+            if not detail_available:
+                (self.root / "search").unlink()
+            report = self.report()["github"]
+            self.assertIsNotNone(report)
+            self.assertEqual([report[k]["mergedPrs"] for k in
+                ("last24Hours", "last7Days", "last30Days")], [129, 224, 1373])
+            self.assertTrue(report["totalsExact"])
+            self.assertTrue(report["truncated"])
+            detail = report["last30Days"]["topRepositories"]
+            self.assertEqual(len(detail), int(detail_available))
+
+    def test_completed_details_can_be_newer_than_the_headline_snapshot(self):
+        self.search_stub()
+        self.github_counts(0, 0, 0)
+        github = self.report()["github"]
+        self.assertFalse(github["truncated"])
+        self.assertEqual(github["last30Days"]["mergedPrs"], 0)
+        self.assertEqual(github["last30Days"]["topRepositories"][0]["mergedPrs"], 1)
 
     def test_shipping(self):
         for count, repeat, truncated in [
@@ -576,7 +606,7 @@ class CLI(unittest.TestCase):
             report = self.report()
             self.assertIsNotNone(report["github"])
             for key in ["last24Hours", "last7Days", "last30Days"]:
-                self.assertEqual(report["github"][key]["mergedPrs"], 1)
+                self.assertEqual(report["github"][key]["mergedPrs"], count if key == "last30Days" else 1)
             self.assertEqual(report["github"]["truncated"], truncated)
             self.assertEqual(
                 any(w.startswith("GitHub:") for w in report["warnings"]), truncated
@@ -729,6 +759,45 @@ class CLI(unittest.TestCase):
         self.until(lambda: "Shipping · 7 days" in screen())
         send("send-keys", "c")
         self.until(lambda: "c expand" in screen() and "Shipping ·" not in screen())
+        send("send-keys", "q")
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux needed for metric units")
+    def test_unscaled_card_units(self):
+        self.search_stub()
+        self.log(self.projects, [claude(100, costUSD=9)])
+        tmux = self.terminal([*COMMAND, "--compact"])
+        subprocess.run([*tmux, "resize-window", "-x", "32", "-y", "6"], check=True)
+        def screen():
+            return subprocess.check_output([*tmux, "capture-pane", "-p"], text=True)
+        self.until(lambda: "$9.00" in screen())
+        self.assertIn("100 tokens", screen())
+        self.assertIn("0 tokens", screen())
+        self.assertIn("1 PR", screen())
+        subprocess.run([*tmux, "resize-window", "-x", "12", "-y", "1"], check=True)
+        self.until(lambda: "Widen" in screen())
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux needed for refresh fixture")
+    def test_month_refresh_preserves_verified_count_and_accepts_new_totals(self):
+        self.search_stub(count=1373, repeat=True)
+        self.github_counts(129, 224, 1373)
+        tmux = self.terminal([*COMMAND, "--compact"])
+
+        def send(*args):
+            subprocess.run([*tmux, *args], check=True)
+
+        def screen():
+            return subprocess.check_output([*tmux, "capture-pane", "-p"], text=True)
+
+        send("resize-window", "-x", "40", "-y", "6")
+        send("send-keys", "3")
+        self.until(lambda: "1,373 PRs" in screen())
+        self.gh("exit 1")
+        send("send-keys", "r")
+        self.until(lambda: "1,373 PRs (stale)" in screen())
+        self.search_stub(count=1372, repeat=True)
+        self.github_counts(128, 223, 1372)
+        send("send-keys", "r")
+        self.until(lambda: "1,372 PRs" in screen() and "(stale)" not in screen())
         send("send-keys", "q")
 
     @unittest.skipUnless(
