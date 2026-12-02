@@ -1,9 +1,59 @@
-# Standup
+# Garu
 
-Standup is a Rust terminal dashboard for merged GitHub pull requests and local Claude Code, Codex, and OpenCode usage. It shows the last 24 hours, 7 days, and 30 days.
+Garu is a terminal dashboard that shows the pull requests you merged alongside your Claude Code, Codex, and OpenCode usage over the last 24 hours, 7 days, and 30 days. The dashboard and JSON report ship in one executable, `standup`.
 
-Run `cargo run --release` to open the dashboard, or `cargo run --release -- --json` for a report. To install the binary on your path, run `cargo install --locked --path .`. Use `standup --help` for keyboard controls and source overrides.
+## Install
 
-Shipping uses the active `gh` login. Local usage remains available when GitHub is offline. The JSON report flags partial GitHub results with `truncated` and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
+On macOS or Linux (ARM64 and x86-64), run:
 
-Run `cargo test --locked` for the regression suite. The Unix CLI fixtures use Python 3 and exercise terminal behavior with tmux when available. They create temporary profiles, SQLite databases, pricing feeds, and a stub GitHub CLI. The Windows keyboard test runs on all platforms.
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh
+```
+
+The installer checks the binary's SHA-256 digest and places it in `~/.local/bin`. Add that directory to your `PATH` if needed. To choose a different directory, pass `STANDUP_INSTALL_DIR=/your/bin` to `sh`. The installer is also available at [the Vercel production URL](https://garu-install.vercel.app/install.sh).
+
+## Use
+
+```sh
+standup            # Open the interactive dashboard
+standup --json     # Print a report for scripts or pipelines
+standup --help     # List controls and data source overrides
+```
+
+Press `1`, `2`, or `3` to switch time windows, `r` to refresh, and `q` to quit. The dashboard refreshes every five minutes.
+
+Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. The JSON report marks partial GitHub results with `truncated` and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
+
+## Build and test
+
+```sh
+cargo install --locked --path .
+cargo test --locked
+```
+
+The Unix regression suite uses Python 3 and exercises the dashboard through tmux when available. Tests create temporary agent profiles, SQLite databases, pricing feeds, and a stub GitHub CLI.
+
+## Publish a binary release
+
+Build all four targets from one source revision with `cargo build --release --locked --target <triple>` on a native builder or with a cross-compiler.
+
+| Platform | Rust target |
+| --- | --- |
+| Apple Silicon Mac | `aarch64-apple-darwin` |
+| Intel Mac | `x86_64-apple-darwin` |
+| ARM64 Linux | `aarch64-unknown-linux-musl` |
+| x86-64 Linux | `x86_64-unknown-linux-musl` |
+
+Collect the executables under `target/<triple>/release/standup`. With Wrangler 4 on your PATH and a Cloudflare token with write access to the `garu-releases` bucket in `CLOUDFLARE_API_TOKEN`, run:
+
+```sh
+python3 release/publish.py target
+```
+
+The publisher uploads each binary at a URL containing its SHA-256 digest and checks the public download byte for byte. It then updates `install.sh` to activate the release. To roll back, republish the four saved binaries from the previous release.
+
+To deploy changes to the download Worker, run `wrangler deploy --config release/worker/wrangler.jsonc`. The `webrenew/garu-install` Vercel project serves the HTTPS redirects in `release/vercel/vercel.json`.
+
+## License
+
+Garu is licensed under the [Apache License, Version 2.0](LICENSE).
