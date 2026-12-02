@@ -28,16 +28,18 @@ export function summarizeAgent(
 ): AgentUsage {
   const last24Hours = emptyUsage()
   const last7Days = emptyUsage()
+  const last30Days = emptyUsage()
   const nowMs = now.getTime()
   const latestTimestamp = nowMs + 5 * 60 * 1000
 
   for (const event of events) {
-    if (event.timestamp < nowMs - 7 * DAY_MS || event.timestamp > latestTimestamp) continue
-    addUsage(last7Days, event.usage)
+    if (event.timestamp < nowMs - 30 * DAY_MS || event.timestamp > latestTimestamp) continue
+    addUsage(last30Days, event.usage)
+    if (event.timestamp >= nowMs - 7 * DAY_MS) addUsage(last7Days, event.usage)
     if (event.timestamp >= nowMs - DAY_MS) addUsage(last24Hours, event.usage)
   }
 
-  return { agent, sources, last24Hours, last7Days, warnings }
+  return { agent, sources, last24Hours, last7Days, last30Days, warnings }
 }
 
 export function preferDuplicate(events: Map<string, TokenEvent>, event: TokenEvent): void {

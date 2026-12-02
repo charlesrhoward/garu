@@ -95,7 +95,7 @@ export async function collectOpenCodeUsage(options: CollectorOptions = {}): Prom
 
   for (const path of existing) {
     try {
-      for (const event of readDatabase(path, now.getTime() - 7 * DAY_MS)) {
+      for (const event of readDatabase(path, now.getTime() - 30 * DAY_MS)) {
         preferDuplicate(events, event)
       }
     } catch (error) {

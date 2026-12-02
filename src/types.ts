@@ -1,3 +1,11 @@
+export const PERIODS = [
+  { key: "last24Hours", label: "24 hours", days: 1 },
+  { key: "last7Days", label: "7 days", days: 7 },
+  { key: "last30Days", label: "30 days", days: 30 },
+] as const
+
+export type PeriodKey = typeof PERIODS[number]["key"]
+
 export interface TokenUsage {
   input: number
   output: number
@@ -18,12 +26,14 @@ export interface AgentUsage {
   sources: number
   last24Hours: TokenUsage
   last7Days: TokenUsage
+  last30Days: TokenUsage
   warnings: string[]
 }
 
 export interface TokenMetrics {
   last24Hours: TokenUsage
   last7Days: TokenUsage
+  last30Days: TokenUsage
   agents: AgentUsage[]
 }
 
@@ -32,11 +42,16 @@ export interface RepositoryShipping {
   mergedPrs: number
 }
 
+export interface ShippingWindow {
+  mergedPrs: number
+  topRepositories: RepositoryShipping[]
+}
+
 export interface GitHubMetrics {
   account: string
-  last24Hours: number
-  last7Days: number
-  topRepositories: RepositoryShipping[]
+  last24Hours: ShippingWindow
+  last7Days: ShippingWindow
+  last30Days: ShippingWindow
   truncated: boolean
 }
 

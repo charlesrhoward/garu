@@ -8,11 +8,12 @@ import {
 } from "@opentui/core"
 import { collectStandupData } from "./data"
 import { cachedShare, formatInteger, formatLocalTime, formatTokens, padEnd, padStart, truncate } from "./format"
-import type { StandupData, TokenUsage } from "./types"
+import { PERIODS, type StandupData, type TokenUsage } from "./types"
 
 const colors = {
   background: "#09090b",
   panel: "#101012",
+  selection: "#1d2818",
   border: "#2b2b30",
   text: "#f4f4f5",
   muted: "#a1a1aa",
@@ -54,9 +55,23 @@ export async function runDashboard(): Promise<void> {
   header.add(accountText)
   main.add(header)
 
+  let selectedPeriodIndex = 0
+  let currentData: StandupData | null = null
+  const periodBar = box({ height: 1, flexDirection: "row", gap: 1 })
+  const periodTabs = PERIODS.map((period) => {
+    const tab = box({ height: 1, paddingX: 1, backgroundColor: colors.panel })
+    const label = text(period.label, colors.muted)
+    tab.add(label)
+    periodBar.add(tab)
+    return { tab, label }
+  })
+  const periodDescription = text("", colors.faint, { alignSelf: "center" })
+  periodBar.add(periodDescription)
+  main.add(periodBar)
+
   const summary = box({ height: 4, flexDirection: "row", gap: 1 })
   main.add(summary)
-  const createCard = (label: string, hint: string, accent = false) => {
+  const createCard = (label: string) => {
     const card = box({
       flexGrow: 1,
       paddingX: 1,
@@ -65,16 +80,17 @@ export async function runDashboard(): Promise<void> {
       borderColor: colors.border,
     })
     card.add(text(label, colors.muted))
-    const value = text("—", accent ? colors.accent : colors.text, { attributes: TextAttributes.BOLD })
+    const value = text("—", colors.text, { attributes: TextAttributes.BOLD })
     card.add(value)
-    card.add(text(hint, colors.faint))
+    const hint = text("", colors.faint)
+    card.add(hint)
     summary.add(card)
-    return value
+    return { value, hint }
   }
-  const prs24 = createCard("PRs merged / 24h", "authored by you", true)
-  const prs7d = createCard("PRs merged / 7d", "authored by you")
-  const tokens24 = createCard("Tokens / 24h", "all coding agents")
-  const tokens7d = createCard("Tokens / 7d", "all coding agents")
+  const prsCard = createCard("PRs merged")
+  const tokensCard = createCard("Total tokens")
+  const outputCard = createCard("Output tokens")
+  const cacheCard = createCard("Cached tokens")
 
   const content = box({ flexGrow: 1, minHeight: 14, flexDirection: "row", gap: 1 })
   main.add(content)
@@ -86,7 +102,6 @@ export async function runDashboard(): Promise<void> {
     backgroundColor: colors.panel,
     border: true,
     borderColor: colors.border,
-    title: " Shipping · 7 days ",
     titleColor: colors.muted,
   })
   const repositoryHeader = text("", colors.faint)
@@ -137,62 +152,91 @@ export async function runDashboard(): Promise<void> {
     justifyContent: "space-between",
     backgroundColor: colors.panel,
   })
-  footer.add(text("r  refresh    q  quit", colors.muted))
+  footer.add(text("tab / ← →  period    r  refresh    q  quit", colors.muted))
   const statusText = text("loading local activity…", colors.faint)
   footer.add(statusText)
   main.add(footer)
 
   const usageText = (usage: TokenUsage) => formatTokens(usage.total)
+  const updatePeriodTabs = () => {
+    periodTabs.forEach((tab, index) => {
+      const selected = index === selectedPeriodIndex
+      tab.tab.backgroundColor = selected ? colors.selection : colors.panel
+      tab.label.fg = selected ? colors.accent : colors.muted
+      tab.label.attributes = selected ? TextAttributes.BOLD : TextAttributes.NONE
+      tab.label.content = selected ? `● ${PERIODS[index]!.label}` : `  ${PERIODS[index]!.label}`
+    })
+    periodDescription.content = `showing ${PERIODS[selectedPeriodIndex]!.label.toLowerCase()}`
+  }
+
   const update = (data: StandupData) => {
-    prs24.content = data.github ? formatInteger(data.github.last24Hours) : "—"
-    prs7d.content = data.github ? formatInteger(data.github.last7Days) : "—"
-    tokens24.content = usageText(data.tokens.last24Hours)
-    tokens7d.content = usageText(data.tokens.last7Days)
+    currentData = data
+    updatePeriodTabs()
+    const period = PERIODS[selectedPeriodIndex]!
+    const shipping = data.github?.[period.key]
+    const usage = data.tokens[period.key]
+
+    prsCard.value.content = shipping ? formatInteger(shipping.mergedPrs) : "—"
+    prsCard.value.fg = colors.accent
+    tokensCard.value.content = usageText(usage)
+    outputCard.value.content = formatTokens(usage.output)
+    cacheCard.value.content = `${cachedShare(usage)}%`
+    for (const card of [prsCard, tokensCard, outputCard, cacheCard]) {
+      card.hint.content = period.label.toLowerCase()
+    }
     accountText.content = data.github
       ? `@${data.github.account} · ${formatLocalTime(data.generatedAt)}`
       : "GitHub offline · local data"
 
+    repositoryPanel.title = ` Shipping · ${period.label} `
+    const repositories = shipping?.topRepositories ?? []
     const repositoryWidth = Math.max(8, Math.min(38, Math.floor(renderer.terminalWidth * 0.52) - 22))
     repositoryHeader.content = `#  ${padEnd("REPOSITORY", repositoryWidth)} ${padStart("PRS", 4)} ACTIVITY`
-    const maximumMerged = data.github?.topRepositories[0]?.mergedPrs ?? 0
+    const maximumMerged = repositories[0]?.mergedPrs ?? 0
     repositoryRows.forEach((row, index) => {
-      const repository = data.github?.topRepositories[index]
+      const repository = repositories[index]
       row.rank.content = repository ? String(index + 1).padStart(2, "0") : ""
       row.name.content = repository ? padEnd(repository.name, repositoryWidth) : ""
       row.count.content = repository ? padStart(formatInteger(repository.mergedPrs), 4) : ""
       row.activity.content = repository ? activityBar(repository.mergedPrs, maximumMerged, 10) : ""
       row.name.fg = index === 0 ? colors.text : colors.muted
-      if (index === 0 && data.github?.topRepositories.length === 0) {
-        row.rank.content = ""
+      if (index === 0 && repositories.length === 0) {
         row.name.content = "No merged pull requests in this window."
         row.name.fg = colors.faint
       }
     })
 
     const compact = renderer.terminalWidth < 100
-    agentHeader.content = compact ? "AGENT          24H      7D" : "AGENT          24H       7D   7D OUTPUT"
-    divider.content = "─".repeat(compact ? 30 : 41)
+    agentHeader.content = compact ? "AGENT           TOTAL    OUTPUT" : "AGENT           TOTAL    OUTPUT  CACHED"
+    divider.content = "─".repeat(compact ? 34 : 42)
     data.tokens.agents.forEach((agent, index) => {
       const line = agentLines[index]
       if (!line) return
-      const offline = agent.sources === 0 && agent.last7Days.total === 0
+      const agentUsage = agent[period.key]
+      const offline = agent.sources === 0 && agentUsage.total === 0
       line.content = offline
         ? `${padEnd(agent.agent, 12)}  no local source`
         : compact
-          ? `${padEnd(agent.agent, 12)}  ${padStart(usageText(agent.last24Hours), 7)}  ${padStart(usageText(agent.last7Days), 7)}`
-          : `${padEnd(agent.agent, 12)}  ${padStart(usageText(agent.last24Hours), 7)}  ${padStart(usageText(agent.last7Days), 7)}  ${padStart(formatTokens(agent.last7Days.output), 9)}`
+          ? `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 8)}  ${padStart(formatTokens(agentUsage.output), 8)}`
+          : `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 8)}  ${padStart(formatTokens(agentUsage.output), 8)}  ${padStart(`${cachedShare(agentUsage)}%`, 6)}`
       line.fg = offline ? colors.faint : colors.text
     })
     agentTotal.content = compact
-      ? `${padEnd("Total", 12)}  ${padStart(usageText(data.tokens.last24Hours), 7)}  ${padStart(usageText(data.tokens.last7Days), 7)}`
-      : `${padEnd("Total", 12)}  ${padStart(usageText(data.tokens.last24Hours), 7)}  ${padStart(usageText(data.tokens.last7Days), 7)}  ${padStart(formatTokens(data.tokens.last7Days.output), 9)}`
-    cacheText.content = `${cachedShare(data.tokens.last7Days)}% cached · included in totals`
+      ? `${padEnd("Total", 12)}  ${padStart(usageText(usage), 8)}  ${padStart(formatTokens(usage.output), 8)}`
+      : `${padEnd("Total", 12)}  ${padStart(usageText(usage), 8)}  ${padStart(formatTokens(usage.output), 8)}  ${padStart(`${cachedShare(usage)}%`, 6)}`
+    cacheText.content = `${formatTokens(usage.cacheRead + usage.cacheWrite)} cached · included in total`
     const sources = data.tokens.agents.reduce((total, agent) => total + agent.sources, 0)
-    sourceText.content = `${sources} local sources · rolling windows`
+    sourceText.content = `${sources} local sources · rolling window`
     statusText.content = data.warnings.length > 0
       ? `${data.warnings.length} warning${data.warnings.length === 1 ? "" : "s"} · --json for details`
       : `updated ${formatLocalTime(data.generatedAt)}`
     statusText.fg = data.warnings.length > 0 ? colors.warning : colors.accent
+  }
+
+  const selectPeriod = (index: number) => {
+    selectedPeriodIndex = (index + PERIODS.length) % PERIODS.length
+    updatePeriodTabs()
+    if (currentData) update(currentData)
   }
 
   let refreshing = false
@@ -207,7 +251,7 @@ export async function runDashboard(): Promise<void> {
       if (!disposed) update(data)
     } catch (error) {
       if (!disposed) {
-        statusText.content = truncate((error as Error).message, renderer.terminalWidth - 24)
+        statusText.content = truncate((error as Error).message, renderer.terminalWidth - 40)
         statusText.fg = colors.warning
       }
     } finally {
@@ -219,10 +263,17 @@ export async function runDashboard(): Promise<void> {
     if (key.name === "q") {
       disposed = true
       renderer.destroy()
-    } else if (key.name === "r") {
-      void refresh()
+      return
     }
+    if (key.name === "r") {
+      void refresh()
+      return
+    }
+    if (key.name === "tab" || key.name === "right") selectPeriod(selectedPeriodIndex + 1)
+    if (key.name === "left") selectPeriod(selectedPeriodIndex - 1)
+    if (["1", "2", "3"].includes(key.name)) selectPeriod(Number(key.name) - 1)
   })
 
+  updatePeriodTabs()
   await refresh()
 }

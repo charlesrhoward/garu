@@ -91,7 +91,7 @@ export async function collectClaudeUsage(options: CollectorOptions = {}): Promis
   const warnings: string[] = []
 
   await mapConcurrent(profiles, 4, async (profile) => {
-    const recent = await findRecentFiles(join(profile, "projects"), now.getTime() - 7 * DAY_MS, ".jsonl")
+    const recent = await findRecentFiles(join(profile, "projects"), now.getTime() - 30 * DAY_MS, ".jsonl")
     warnings.push(...recent.warnings)
     await mapConcurrent(recent.files, 6, async (path) => {
       try {

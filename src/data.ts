@@ -15,12 +15,12 @@ export async function collectStandupData(options: CollectorOptions = {}): Promis
   const warnings = tokens.agents.flatMap((agent) => agent.warnings)
   if (githubResult.warning) warnings.push(githubResult.warning)
   if (githubResult.github?.truncated) {
-    warnings.push("GitHub: the 7-day result reached the 1,000 PR search limit")
+    warnings.push("GitHub: the 30-day result reached the 1,000 PR search limit")
   }
 
   return {
     generatedAt: now.toISOString(),
-    windowStart: new Date(now.getTime() - 7 * DAY_MS).toISOString(),
+    windowStart: new Date(now.getTime() - 30 * DAY_MS).toISOString(),
     github: githubResult.github,
     tokens,
     warnings,

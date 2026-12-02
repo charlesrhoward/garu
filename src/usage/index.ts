@@ -23,11 +23,13 @@ export async function collectTokenUsage(options: CollectorOptions = {}): Promise
   )
   const last24Hours = emptyUsage()
   const last7Days = emptyUsage()
+  const last30Days = emptyUsage()
 
   for (const agent of agents) {
     addUsage(last24Hours, agent.last24Hours)
     addUsage(last7Days, agent.last7Days)
+    addUsage(last30Days, agent.last30Days)
   }
 
-  return { last24Hours, last7Days, agents }
+  return { last24Hours, last7Days, last30Days, agents }
 }

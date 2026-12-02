@@ -14,6 +14,8 @@ USAGE
   standup --version    Show the version
 
 DASHBOARD KEYS
+  Tab / left / right   Switch between 24 hours, 7 days, and 30 days
+  1 / 2 / 3            Select a time period directly
   r                    Refresh metrics
   q / Ctrl+C           Quit
 

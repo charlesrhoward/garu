@@ -1,4 +1,4 @@
-import type { CollectorOptions, GitHubMetrics, RepositoryShipping } from "./types"
+import type { CollectorOptions, GitHubMetrics, RepositoryShipping, ShippingWindow } from "./types"
 import { DAY_MS } from "./usage/usage"
 
 interface GitHubPullRequest {
@@ -23,10 +23,35 @@ async function runGitHub(args: string[]): Promise<string> {
   return stdout
 }
 
+function summarizeWindow(
+  pullRequests: GitHubPullRequest[],
+  sinceMs: number,
+  nowMs: number,
+): ShippingWindow {
+  const repositories = new Map<string, number>()
+  let mergedPrs = 0
+
+  for (const pullRequest of pullRequests) {
+    const mergedAt = Date.parse(pullRequest.closedAt)
+    if (!Number.isFinite(mergedAt) || mergedAt < sinceMs || mergedAt > nowMs + 5 * 60 * 1000) continue
+
+    mergedPrs++
+    const name = pullRequest.repository.nameWithOwner
+    repositories.set(name, (repositories.get(name) ?? 0) + 1)
+  }
+
+  const topRepositories: RepositoryShipping[] = [...repositories]
+    .map(([name, count]) => ({ name, mergedPrs: count }))
+    .sort((left, right) => right.mergedPrs - left.mergedPrs || left.name.localeCompare(right.name))
+    .slice(0, 10)
+
+  return { mergedPrs, topRepositories }
+}
+
 export async function collectGitHub(options: CollectorOptions = {}): Promise<GitHubMetrics> {
   const now = options.now ?? new Date()
   const nowMs = now.getTime()
-  const since = new Date(nowMs - 7 * DAY_MS)
+  const since = new Date(nowMs - 30 * DAY_MS)
 
   const account = (await runGitHub(["api", "user", "--jq", ".login"])).trim()
   const output = await runGitHub([
@@ -42,30 +67,12 @@ export async function collectGitHub(options: CollectorOptions = {}): Promise<Git
     "closedAt,repository",
   ])
   const pullRequests = JSON.parse(output) as GitHubPullRequest[]
-  const repositories = new Map<string, number>()
-  let last24Hours = 0
-  let last7Days = 0
-
-  for (const pullRequest of pullRequests) {
-    const mergedAt = Date.parse(pullRequest.closedAt)
-    if (!Number.isFinite(mergedAt) || mergedAt < since.getTime() || mergedAt > nowMs + 5 * 60 * 1000) continue
-
-    last7Days++
-    if (mergedAt >= nowMs - DAY_MS) last24Hours++
-    const name = pullRequest.repository.nameWithOwner
-    repositories.set(name, (repositories.get(name) ?? 0) + 1)
-  }
-
-  const topRepositories: RepositoryShipping[] = [...repositories]
-    .map(([name, mergedPrs]) => ({ name, mergedPrs }))
-    .sort((left, right) => right.mergedPrs - left.mergedPrs || left.name.localeCompare(right.name))
-    .slice(0, 10)
 
   return {
     account,
-    last24Hours,
-    last7Days,
-    topRepositories,
+    last24Hours: summarizeWindow(pullRequests, nowMs - DAY_MS, nowMs),
+    last7Days: summarizeWindow(pullRequests, nowMs - 7 * DAY_MS, nowMs),
+    last30Days: summarizeWindow(pullRequests, nowMs - 30 * DAY_MS, nowMs),
     truncated: pullRequests.length === 1000,
   }
 }
