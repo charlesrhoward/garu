@@ -8,6 +8,7 @@ import {
 } from "@opentui/core"
 import { collectStandupData } from "./data"
 import { cachedShare, formatCurrency, formatInteger, formatLocalTime, formatTokens, padEnd, padStart, truncate } from "./format"
+import { createLoadingState } from "./loading"
 import { PERIODS, type StandupData, type TokenUsage } from "./types"
 
 const colors = {
@@ -156,6 +157,8 @@ export async function runDashboard(): Promise<void> {
   footer.add(text("tab / ← →  period    r  refresh    q  quit", colors.muted))
   const statusText = text("loading local activity…", colors.faint)
   footer.add(statusText)
+  const loading = createLoadingState(renderer, statusText, colors)
+  main.add(loading.root)
   main.add(footer)
 
   const usageText = (usage: TokenUsage) => formatTokens(usage.total)
@@ -254,8 +257,10 @@ export async function runDashboard(): Promise<void> {
   const refresh = async () => {
     if (refreshing || disposed) return
     refreshing = true
-    statusText.content = "refreshing…"
-    statusText.fg = colors.muted
+    const initialLoad = currentData === null
+    loading.setMode(initialLoad ? "initial" : "refresh")
+    summary.visible = !initialLoad
+    content.visible = !initialLoad
     try {
       const data = await collectStandupData()
       if (!disposed) update(data)
@@ -265,6 +270,11 @@ export async function runDashboard(): Promise<void> {
         statusText.fg = colors.warning
       }
     } finally {
+      if (!disposed) {
+        loading.setMode("hidden")
+        summary.visible = true
+        content.visible = true
+      }
       refreshing = false
     }
   }
