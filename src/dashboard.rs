@@ -19,7 +19,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Padding, Paragraph},
+    widgets::{Block, Padding, Paragraph},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -210,7 +210,7 @@ fn render(frame: &mut Frame, app: &App) {
     let [header, periods, summary, content, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Length(1),
-        Constraint::Length(6),
+        Constraint::Length(if area.height >= 25 { 7 } else { 6 }),
         Constraint::Min(8),
         Constraint::Length(1),
     ])
@@ -219,7 +219,7 @@ fn render(frame: &mut Frame, app: &App) {
     render_header(frame, header, app.data.as_ref());
     render_periods(frame, periods, app.period);
 
-    summary::render(frame, summary, app);
+    summary::render(frame, summary, app, false);
     let initial_loading = app.busy && app.data.is_none();
     if initial_loading {
         render_loading(frame, content, app.started.elapsed().as_millis());
@@ -271,7 +271,7 @@ fn render_compact(frame: &mut Frame, area: Rect, app: &App, fits: bool) {
         ]),
         title,
     );
-    summary::render(frame, cards, app);
+    summary::render(frame, cards, app, true);
     let keys = if fits {
         "c expand · tab period · r refresh · q quit"
     } else {
@@ -435,13 +435,13 @@ fn activity_bar(value: u64, maximum: u64, width: usize) -> String {
     format!("{}{}", "━".repeat(filled), "─".repeat(width - filled))
 }
 
-fn cost_text(usage: &crate::types::TokenUsage) -> String {
+fn cost_text(usage: &crate::types::TokenUsage, currency: fn(f64) -> String) -> String {
     if usage.priced_events == 0 && !usage.unpriced_models.is_empty() {
         return "—".into();
     }
     format!(
         "{}{}",
-        format_currency(usage.estimated_cost_usd),
+        currency(usage.estimated_cost_usd),
         if usage.unpriced_models.is_empty() {
             ""
         } else {
@@ -463,7 +463,7 @@ fn render_agents(frame: &mut Frame, area: Rect, tokens: &TokenMetrics, period: P
             name.into(),
             format_tokens(u.total),
             format_tokens(u.output),
-            cost_text(u),
+            cost_text(u, format_currency),
             format!("{}%", cached_share(u)),
         ]);
     }

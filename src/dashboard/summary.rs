@@ -7,7 +7,23 @@ const LABELS: [&str; 4] = [
     "Estimated cost",
 ];
 const SHORT_LABELS: [&str; 4] = ["PRs", "Tokens", "Output", "Est $"];
-const CARD_HEIGHT: u16 = 6;
+
+fn card_currency(usd: f64) -> String {
+    if usd < 1_000.0 {
+        return format_currency(usd);
+    }
+    let mut amount = usd / 1_000.0;
+    let mut unit = "k";
+    for next in ["m", "b", "t"] {
+        if amount < 999.95 {
+            break;
+        }
+        amount /= 1_000.0;
+        unit = next;
+    }
+    let number = format!("{amount:.1}");
+    format!("${}{unit}", number.trim_end_matches(".0"))
+}
 
 fn values(data: Option<&GaruData>, period: Period) -> [String; 4] {
     let Some(data) = data else {
@@ -21,24 +37,29 @@ fn values(data: Option<&GaruData>, period: Period) -> [String; 4] {
             .unwrap_or_else(|| "—".into()),
         format_tokens(usage.total),
         format_tokens(usage.output),
-        cost_text(usage),
+        cost_text(usage, card_currency),
     ]
 }
 
-pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, compact: bool) {
     let values = values(app.data.as_ref(), app.period);
     let columns = if area.width >= 76 { 4 } else { 2 };
     let rows = 4 / columns;
-    let framed = area.height >= CARD_HEIGHT * rows;
     if area.width >= 36 && area.height >= 4 * rows {
-        let height = if framed { CARD_HEIGHT } else { 4 };
+        let gutter = u16::from(rows > 1 && area.height > 4 * rows);
+        let height = ((area.height - gutter) / rows).min(if compact { 6 } else { 7 });
         for (row, group) in values.chunks(columns as usize).enumerate() {
-            let row_area = Rect::new(area.x, area.y + row as u16 * height, area.width, height);
+            let row_area = Rect::new(
+                area.x,
+                area.y + row as u16 * (height + gutter),
+                area.width,
+                height,
+            );
             let cells = Layout::horizontal(vec![Constraint::Fill(1); group.len()])
                 .spacing(1)
                 .split(row_area);
             for (col, value) in group.iter().enumerate() {
-                draw_card(frame, cells[col], row * group.len() + col, value, framed);
+                draw_card(frame, cells[col], row * group.len() + col, value, compact);
             }
         }
         return;
@@ -84,34 +105,69 @@ fn value_style(index: usize) -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-fn draw_card(frame: &mut Frame, area: Rect, index: usize, value: &str, framed: bool) {
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER))
-        .style(Style::default().bg(PANEL))
-        .padding(Padding::horizontal(1));
-    let inner = if framed {
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        inner
-    } else {
-        area
-    };
+fn draw_card(frame: &mut Frame, area: Rect, index: usize, value: &str, compact: bool) {
+    frame.render_widget(Block::default().style(Style::default().bg(PANEL)), area);
+    let inner = area.inner(Margin {
+        horizontal: 1,
+        vertical: 0,
+    });
+    let gap = u16::from(!compact && inner.height > 4);
+    let top = inner.y + (inner.height - 4 - gap) / 2;
     let label = if LABELS[index].len() <= usize::from(inner.width) {
         LABELS[index]
     } else {
         SHORT_LABELS[index]
     };
-    frame.render_widget(Line::styled(label, Style::default().fg(MUTED)), inner);
-    let number = Rect::new(inner.x, inner.y + 1, inner.width, 3);
-    if let Some(lines) = large_value(value, inner.width) {
-        frame.render_widget(
-            Paragraph::new(lines.join("\n")).style(value_style(index)),
-            number,
-        );
-    } else {
-        frame.render_widget(Line::styled(value, value_style(index)), number);
+    frame.render_widget(
+        Line::styled(label, Style::default().fg(MUTED)),
+        Rect::new(inner.x, top, inner.width, 1),
+    );
+
+    let number = Rect::new(inner.x, top + 1 + gap, inner.width, 3);
+    let digits_and_unit = value.trim_start_matches('$');
+    let prefix = &value[..value.len() - digits_and_unit.len()];
+    let digits = digits_and_unit.trim_end_matches(['k', 'm', 'b', 't', '+']);
+    let suffix = &digits_and_unit[digits.len()..];
+    let unit_style = Style::default().fg(MUTED);
+    let lines = large_digits(digits);
+    let ink_width = lines[0].width() + prefix.len() + suffix.len();
+    if ink_width > usize::from(number.width) {
+        let line = Line::from(vec![
+            Span::styled(prefix, unit_style),
+            Span::styled(digits, value_style(index)),
+            Span::styled(suffix, unit_style),
+        ]);
+        frame.render_widget(line, Rect::new(number.x, number.y + 2, number.width, 1));
+        return;
     }
+    let gap = if ink_width + usize::from(!prefix.is_empty()) + usize::from(!suffix.is_empty())
+        <= usize::from(number.width)
+    {
+        " "
+    } else {
+        ""
+    };
+    let rendered: Vec<_> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(row, digits)| {
+            let mut line = Line::default();
+            if !prefix.is_empty() {
+                line.push_span(Span::styled(
+                    if row == 2 { prefix } else { " " },
+                    unit_style,
+                ));
+                line.push_span(gap);
+            }
+            line.push_span(Span::styled(digits, value_style(index)));
+            if row == 2 && !suffix.is_empty() {
+                line.push_span(gap);
+                line.push_span(Span::styled(suffix, unit_style));
+            }
+            line
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(rendered), number);
 }
 
 // Five pixel rows are packed into three terminal rows using Unicode block elements.
@@ -128,70 +184,91 @@ fn glyph(ch: char) -> Option<(usize, [u8; 5])> {
         '7' => (3, [7, 1, 2, 2, 2]),
         '8' => (3, [7, 5, 7, 5, 7]),
         '9' => (3, [7, 5, 7, 1, 7]),
-        '$' => (5, [14, 20, 14, 5, 14]),
         ',' => (2, [0, 0, 0, 1, 2]),
         '.' => (1, [0, 0, 0, 0, 1]),
-        '+' => (3, [0, 2, 7, 2, 0]),
         '—' => (3, [0, 0, 7, 0, 0]),
-        'k' => (3, [4, 5, 6, 5, 5]),
-        'm' => (5, [0, 0, 31, 21, 21]),
-        'b' => (3, [4, 4, 7, 5, 7]),
-        't' => (3, [2, 7, 2, 2, 3]),
         _ => return None,
     })
 }
 
-fn large_value(value: &str, width: u16) -> Option<[String; 3]> {
-    let mut pixels = Vec::new();
-    for ch in value.chars() {
-        let (w, rows) = glyph(ch)?;
-        if !pixels.is_empty() {
-            pixels.push([false; 5]);
-        }
-        for x in (0..w).rev() {
-            pixels.push(rows.map(|row| row & (1 << x) != 0));
+fn large_digits(value: &str) -> [String; 3] {
+    let mut lines = [String::new(), String::new(), String::new()];
+    for (index, ch) in value.chars().enumerate() {
+        let Some((width, rows)) = glyph(ch) else {
+            // Keep an unexpected formatter character readable at the baseline.
+            for (y, line) in lines.iter_mut().enumerate() {
+                line.push(if y == 2 { ch } else { ' ' });
+            }
+            continue;
+        };
+        for (y, line) in lines.iter_mut().enumerate() {
+            if index > 0 {
+                line.push(' ');
+            }
+            let top = rows[2 * y];
+            let bottom = rows.get(2 * y + 1).copied().unwrap_or(0);
+            for x in (0..width).rev() {
+                let bits = ((top >> x) & 1) | (((bottom >> x) & 1) << 1);
+                line.push([' ', '▀', '▄', '█'][usize::from(bits)]);
+            }
         }
     }
-    let step = if pixels.len() <= width.into() { 1 } else { 2 };
-    if pixels.len().div_ceil(step) > width.into() {
-        return None;
-    }
-    let blocks = [
-        ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
-    ];
-    Some(std::array::from_fn(|y| {
-        pixels
-            .chunks(step)
-            .map(|chunk| {
-                let left = chunk[0];
-                let right = if step == 1 {
-                    left
-                } else {
-                    chunk.get(1).copied().unwrap_or_default()
-                };
-                let top = 2 * y;
-                let bottom = top + 1;
-                let mask = usize::from(left[top])
-                    | (usize::from(right[top]) << 1)
-                    | (usize::from(*left.get(bottom).unwrap_or(&false)) << 2)
-                    | (usize::from(*right.get(bottom).unwrap_or(&false)) << 3);
-                blocks[mask]
-            })
-            .collect()
-    }))
+    lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::backend::TestBackend;
 
     #[test]
-    fn large_values_fit_narrow_cards_with_units_and_partial_costs() {
-        for value in ["800", "52.5b", "183.1m", "$25,842+", "1.2k", "3t", "—"] {
-            let lines = large_value(value, 19).unwrap();
-            assert!(lines.iter().all(|line| line.width() <= 19));
+    fn amounts_use_the_same_digits_and_keep_small_units_on_the_baseline() {
+        let mut terminal = Terminal::new(TestBackend::new(22, 7)).unwrap();
+        for (value, digits, prefix, suffix) in [
+            ("127", "127", "", ""),
+            ("5.3b", "5.3", "", "b"),
+            ("16.7m", "16.7", "", "m"),
+            ("$2.7k+", "2.7", "$", "k+"),
+        ] {
+            for compact in [false, true] {
+                terminal
+                    .draw(|f| draw_card(f, f.area(), 0, value, compact))
+                    .unwrap();
+                let buf = terminal.backend().buffer();
+                let row = |y| (0..22).map(|x| buf[(x, y)].symbol()).collect::<String>();
+                let label_y = 1;
+                let digits_y = if compact { 2 } else { 3 };
+                assert!(row(label_y).contains("PRs merged"));
+                if !compact {
+                    assert!(row(2).trim().is_empty());
+                }
+                for (i, line) in large_digits(digits).iter().enumerate() {
+                    assert!(row(digits_y + i as u16).contains(line));
+                }
+                let baseline = row(digits_y + 2);
+                assert!(baseline.trim_start().starts_with(prefix));
+                assert!(baseline.trim_end().ends_with(suffix));
+                for unit in prefix.chars().chain(suffix.chars()) {
+                    let x = baseline.chars().position(|c| c == unit).unwrap();
+                    assert_eq!(buf[(x as u16, digits_y + 2)].fg, MUTED);
+                }
+                assert_eq!(buf[(0, 0)].bg, PANEL);
+                assert_eq!(buf[(0, 0)].symbol(), " ");
+            }
         }
-        assert_ne!(large_value("$25,842+", 19), large_value("$25,842", 19));
-        assert!(large_value("$25,842+", 5).is_none());
+    }
+
+    #[test]
+    fn abbreviated_card_cost_keeps_the_table_precision_available() {
+        assert_eq!(card_currency(9.0), "$9.00");
+        assert_eq!(card_currency(2696.0), "$2.7k");
+        let mut usage = crate::types::TokenUsage::default();
+        usage.unpriced_models.insert("unknown".into());
+        assert_eq!(cost_text(&usage, card_currency), "—");
+        usage.estimated_cost_usd = 2696.0;
+        usage.priced_events = 1;
+        assert_eq!(cost_text(&usage, card_currency), "$2.7k+");
+        assert_eq!(cost_text(&usage, format_currency), "$2,696+");
+        assert_eq!(card_currency(999_960.0), "$1m");
     }
 }
