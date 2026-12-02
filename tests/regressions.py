@@ -1,0 +1,751 @@
+"""Run the same offline CLI contract against either implementation."""
+
+from contextlib import closing
+import datetime as dt
+import json
+import os
+import shlex
+import shutil
+import time
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+COMMAND = sys.argv[1:]
+IS_BUN = "bun" in Path(COMMAND[0]).name
+sys.argv[1:] = []
+NOW = dt.datetime.now(dt.timezone.utc)
+TS = NOW.isoformat()
+MS = int(NOW.timestamp() * 1000)
+
+
+def claude(amount, **fields):
+    return dict(
+        timestamp=TS,
+        sessionId="session",
+        message=dict(
+            role="assistant", id="msg", model="known", usage=dict(input_tokens=amount)
+        ),
+        **fields,
+    )
+
+
+def direct(name="a", amount=100):
+    return dict(
+        timestamp=TS,
+        type="token_usage_record",
+        response_id=name,
+        model="known",
+        usage=dict(input_tokens=amount),
+    )
+
+
+def snapshot(last, total=None, **extra):
+    info = dict(last_token_usage=last, total_token_usage=total or last)
+    info.update(extra.pop("info", {}))
+    return dict(
+        timestamp=TS,
+        type="event_msg",
+        payload=dict(type="token_count", info=info, **extra),
+    )
+
+
+class CLI(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.projects = self.root / "claude/projects"
+        self.sessions = self.root / "codex/sessions"
+        self.db = self.root / "opencode.db"
+        self.projects.mkdir(parents=True)
+        self.sessions.mkdir(parents=True)
+        self.cache = self.root / "prices"
+        rates = {
+            k: dict(input=v, output=0.02)
+            for k, v in [("known", 0.01), ("vendor/known", 0.02)]
+        }
+        self.cache.write_text(
+            json.dumps(dict(source="fixture", fetchedAt=TS, rates=rates, aliases={}))
+        )
+        self.env = dict(
+            os.environ,
+            PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+            STANDUP_CLAUDE_DIRS=str(self.projects.parent),
+            STANDUP_CODEX_DIRS=str(self.sessions.parent),
+            STANDUP_OPENCODE_DBS=str(self.db),
+            STANDUP_PRICING_CACHE=str(self.cache),
+            STANDUP_PRICING_OFFLINE="1",
+        )
+        self.gh("exit 1")
+
+    def gh(self, script):
+        path = self.root / "gh"
+        path.write_text("#!/bin/sh\n" + script)
+        path.chmod(0o755)
+
+    def log(self, folder, rows, name="session"):
+        path = folder / (name + ".jsonl")
+        path.write_bytes(
+            b"".join(
+                (r if isinstance(r, bytes) else json.dumps(r).encode()) + b"\n"
+                for r in rows
+            )
+        )
+        return path
+
+    def report(self):
+        return json.loads(
+            subprocess.check_output([*COMMAND, "--json"], env=self.env, timeout=25)
+        )
+
+    def agent(self, index):
+        return self.report()["tokens"]["agents"][index]
+
+    def test_claude_snapshots_cost_and_order(self):
+        a, b = claude(80, costUSD=2), claude(100)
+        b["timestamp"] = (NOW + dt.timedelta(seconds=1)).isoformat()
+        for rows in ([a, b], [b, a]):
+            self.log(self.projects, rows)
+            use = self.agent(0)["last24Hours"]
+            self.assertEqual((use["total"], use["estimatedCostUSD"]), (100, 2))
+
+        self.log(self.projects, [a])
+        self.log(self.projects, [b], "copy")
+        use = self.agent(0)["last24Hours"]
+        self.assertEqual((use["total"], use["estimatedCostUSD"]), (100, 2))
+
+    def test_claude_sidechain_requests(self):
+        rows = [
+            claude(100, requestId="r1", isSidechain=True),
+            claude(100, requestId="r1"),
+            claude(120, requestId="r2"),
+        ]
+        for order in (rows, rows[::-1]):
+            self.log(self.projects, order)
+            self.assertEqual(self.agent(0)["last24Hours"]["total"], 220)
+
+    def test_cache_and_nested(self):
+        row = claude(2, requestId="r", costUSD=9)
+        row["message"]["usage"].update(
+            cache_creation_input_tokens=2000, cache_creation={}
+        )
+        self.log(self.projects, [{"sessionId": "session", "data": {"message": row}}])
+        self.assertEqual(self.agent(0)["last24Hours"]["estimatedCostUSD"], 9)
+        self.log(
+            self.projects, [{"sessionId": "session", "data": {"message": row}}, row]
+        )
+        use = self.agent(0)["last24Hours"]
+        self.assertEqual((use["total"], use["estimatedCostUSD"]), (2002, 9))
+
+    def test_codex_record_orders(self):
+        record = direct()
+        snap = snapshot(record["usage"])
+        compact = dict(type="compacted", payload=dict(compaction_response_id="a"))
+        for rows in (
+            [record],
+            [snap, record, compact],
+            [record, snap],
+            [compact, record, snap],
+        ):
+            self.log(self.sessions, rows)
+            use = self.agent(1)["last24Hours"]
+            self.assertEqual((use["total"], use["estimatedCostUSD"]), (100, 1))
+
+    def test_codex_named_controls(self):
+        a = direct()
+        self.log(
+            self.sessions,
+            [
+                a,
+                snapshot(a["usage"], response_id="b"),
+                snapshot(a["usage"], {"input_tokens": 200}, response_id="a"),
+            ],
+        )
+        self.assertEqual(self.agent(1)["last24Hours"]["total"], 200)
+
+    def test_sessions_and_copies(self):
+        for filename, session in [("x", "one"), ("y", "two"), ("z", "two")]:
+            self.log(
+                self.sessions,
+                [
+                    dict(type="session_meta", payload=dict(id=session)),
+                    snapshot({"input_tokens": 100}),
+                ],
+                filename,
+            )
+        self.assertEqual(self.agent(1)["last24Hours"]["total"], 200)
+
+    def test_reasoning(self):
+        first = dict(
+            input_tokens=100,
+            output_tokens=60,
+            reasoning_output_tokens=20,
+            total_tokens=160,
+        )
+        second = dict(first, output_tokens=40)
+        rows = [
+            snapshot(first, model="known"),
+            snapshot(
+                second,
+                {k: v * 2 for k, v in first.items()},
+                info=dict(last_usage_includes_reasoning=False),
+                model="known",
+            ),
+        ]
+        self.log(self.sessions, rows)
+        use = self.agent(1)["last24Hours"]
+        self.assertEqual((use["total"], use["output"], use["reasoning"]), (320, 80, 40))
+        self.assertAlmostEqual(use["estimatedCostUSD"], 4.4)
+
+    def test_opencode_rows(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("create table message(id text, time_created integer, data text)")
+            rows = [
+                ("bad", MS, "{"),
+                ("old", MS - 365 * 86400000, "{"),
+                (
+                    "one",
+                    MS,
+                    json.dumps(
+                        dict(
+                            role="assistant",
+                            tokens={"input": 100},
+                            providerID="vendor",
+                            modelID="known",
+                        )
+                    ),
+                ),
+                (
+                    "two",
+                    MS // 1000,
+                    json.dumps(
+                        dict(
+                            role="assistant",
+                            tokens={"input": 100},
+                            providerID="claude-agent",
+                            cost=9,
+                        )
+                    ),
+                ),
+            ]
+            db.executemany("insert into message values(?,?,?)", rows)
+        agent = self.agent(2)
+        self.assertEqual(len(agent["warnings"]), 1)
+        self.assertEqual(
+            (agent["last24Hours"]["total"], agent["last24Hours"]["estimatedCostUSD"]),
+            (200, 11),
+        )
+
+    def test_source_paths(self):
+        file = self.log(self.root, [claude(100, costUSD=0)])
+        (self.projects / "link.jsonl").symlink_to(file)
+        (self.projects / "again.jsonl").symlink_to(file)
+        (self.projects / "cycle").symlink_to(self.projects)
+        os.utime(file, (10, 10))
+        for key, provider, path in [
+            ("STANDUP_CODEX_DIRS", "CODEX_HOME", self.sessions.parent),
+            ("STANDUP_CLAUDE_DIRS", "CLAUDE_CONFIG_DIR", self.projects.parent),
+        ]:
+            del self.env[key]
+            self.env[provider] = str(path)
+        report = self.report()["tokens"]["agents"]
+        self.assertEqual(
+            (
+                report[0]["last24Hours"]["total"],
+                report[0]["last24Hours"]["estimatedCostUSD"],
+            ),
+            (100, 0),
+        )
+        self.assertEqual(report[1]["sources"], 1)
+
+    def test_unknown_option(self):
+        result = subprocess.run(
+            [*COMMAND, "--json", "--typo"], env=self.env, capture_output=True
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout)
+
+    def serve_prices(self, feed):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(inner):
+                inner.send_response(200)
+                inner.end_headers()
+                inner.wfile.write(json.dumps(feed).encode())
+
+            def log_message(inner, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env.update(
+            STANDUP_PRICING_URL=f"http://127.0.0.1:{server.server_port}/prices",
+            STANDUP_PRICING_OFFLINE="0",
+        )
+
+    def test_prices(self):
+        raw = dict(
+            input_cost_per_token=0.000002,
+            output_cost_per_token=0.00001,
+            input_cost_per_token_priority=0.000004,
+            input_cost_per_token_flex=0.000001,
+            input_cost_per_token_ultrafast=0.000006,
+            output_cost_per_token_priority=0.00002,
+            cache_read_input_token_cost=0.0000001,
+            cache_read_input_token_cost_priority=0.0000002,
+            input_cost_per_token_above_272k_tokens=0.000004,
+            output_cost_per_token_above_272k_tokens=0.000015,
+            cache_read_input_token_cost_above_272k_tokens=0.0000002,
+        )
+        self.serve_prices(
+            {"gpt-6.2-sol": raw, "bad": {"input_cost_per_token": "invalid"}}
+        )
+        self.cache.unlink()
+        for tier, n, cached, out, expected in [
+            ("priority", 100000, 0, 0, 0.4),
+            ("standard", 100000, 0, 0, 0.2),
+            ("flex", 100000, 0, 0, 0.1),
+            ("ultrafast", 100000, 0, 0, 0.6),
+            (
+                "priority",
+                100000,
+                1000,
+                200,
+                99000 * 0.000004 + 1000 * 0.0000002 + 200 * 0.00002,
+            ),
+            (
+                "standard",
+                272000,
+                1000,
+                200,
+                271000 * 0.000002 + 1000 * 0.0000001 + 200 * 0.00001,
+            ),
+            (
+                "standard",
+                272001,
+                1000,
+                200,
+                271001 * 0.000004 + 1000 * 0.0000002 + 200 * 0.000015,
+            ),
+        ]:
+            settings = dict(
+                type="event_msg",
+                payload=dict(
+                    type="thread_settings_applied",
+                    thread_settings=dict(model="gpt-6.2-sol", service_tier=tier),
+                ),
+            )
+            self.log(
+                self.sessions,
+                [
+                    settings,
+                    snapshot(
+                        dict(
+                            input_tokens=n,
+                            cached_input_tokens=cached,
+                            output_tokens=out,
+                        )
+                    ),
+                ],
+            )
+            report = self.report()
+            if tier == "priority" and n == 100000 and not cached and not IS_BUN:
+                self.assertIn("bad", " ".join(report["warnings"]))
+            self.assertAlmostEqual(
+                report["tokens"]["last24Hours"]["estimatedCostUSD"], expected
+            )
+
+    def test_component_thresholds(self):
+        self.serve_prices(
+            {
+                "known": dict(
+                    input_cost_per_token=0.00001,
+                    output_cost_per_token=0.00002,
+                    input_cost_per_token_above_200k_tokens=0.00002,
+                    output_cost_per_token_above_272k_tokens=0.00006,
+                    input_cost_per_token_priority=0.00003,
+                    output_cost_per_token_priority=0.00005,
+                )
+            }
+        )
+        self.cache.unlink()
+        for tier, cost in [
+            ("standard", 300000 * 0.00002 + 100 * 0.00006),
+            ("priority", 300000 * 0.00003 + 100 * 0.00005),
+        ]:
+            settings = dict(
+                type="event_msg",
+                payload=dict(
+                    type="thread_settings_applied",
+                    thread_settings=dict(model="known", service_tier=tier),
+                ),
+            )
+            self.log(
+                self.sessions,
+                [settings, snapshot(dict(input_tokens=300000, output_tokens=100))],
+            )
+            self.assertAlmostEqual(
+                self.agent(1)["last24Hours"]["estimatedCostUSD"], cost
+            )
+
+    def test_write_failure_and_empty_feed(self):
+        feed = {"known": dict(input_cost_per_token=0.02, output_cost_per_token=0.02)}
+        self.serve_prices(feed)
+        self.log(self.projects, [claude(100)])
+        self.env["STANDUP_PRICING_CACHE"] = str(self.cache / "child")
+        report = self.report()
+        self.assertAlmostEqual(report["tokens"]["last24Hours"]["estimatedCostUSD"], 2)
+        self.assertIn("save", " ".join(report["warnings"]))
+        self.env["STANDUP_PRICING_CACHE"] = str(self.cache)
+        original = json.loads(self.cache.read_text())
+        original["fetchedAt"] = (NOW + dt.timedelta(days=7)).isoformat()
+        self.cache.write_text(json.dumps(original))
+        feed.clear()
+        report = self.report()
+        self.assertAlmostEqual(report["tokens"]["last24Hours"]["estimatedCostUSD"], 1)
+        self.assertIn("no usable", " ".join(report["warnings"]))
+        self.assertEqual(json.loads(self.cache.read_text()), original)
+
+    def test_unpriced_windows(self):
+        self.cache.unlink()
+        old = claude(7)
+        old.update(timestamp=(NOW - dt.timedelta(days=9)).isoformat(), requestId="old")
+        self.log(
+            self.projects,
+            [claude(100, costUSD=9), old | {"message": old["message"] | {"id": "old"}}],
+        )
+        tokens = self.report()["tokens"]
+        for group in (tokens, tokens["agents"][0]):
+            for window in ("last24Hours", "last7Days", "last30Days"):
+                self.assertEqual(
+                    group[window]["unpricedModels"],
+                    ["known"] if window == "last30Days" else [],
+                )
+                self.assertEqual(group[window]["estimatedCostUSD"], 9)
+
+    def test_totals_without_breakdown(self):
+        self.log(self.sessions, [snapshot({"total_tokens": 100}, model="known")])
+        usage = self.agent(1)["last24Hours"]
+        self.assertEqual((usage["total"], usage["unpricedModels"]), (100, ["known"]))
+        detail = snapshot({"input_tokens": 100, "total_tokens": 100}, model="known")
+        self.log(
+            self.sessions, [snapshot({"total_tokens": 100}, model="known"), detail]
+        )
+        usage = self.agent(1)["last24Hours"]
+        self.assertEqual((usage["total"], usage["estimatedCostUSD"]), (100, 1))
+        detail["payload"]["response_id"] = "detailed"
+        self.log(
+            self.sessions, [snapshot({"total_tokens": 100}, model="known"), detail]
+        )
+        usage = self.agent(1)["last24Hours"]
+        self.assertEqual((usage["total"], usage["estimatedCostUSD"]), (100, 1))
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("create table message(id text,time_created integer,data text)")
+            db.execute(
+                "insert into message values(?,?,?)",
+                (
+                    "o",
+                    MS,
+                    json.dumps(
+                        dict(role="assistant", tokens={"total": 50}, modelID="known")
+                    ),
+                ),
+            )
+        usage = self.agent(2)["last24Hours"]
+        self.assertEqual((usage["total"], usage["unpricedModels"]), (50, ["known"]))
+
+    def test_opencode_source_and_aliases(self):
+        self.log(self.projects, [claude(100, requestId="r1", costUSD=9)])
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("create table other(x)")
+        a = self.agent(2)
+        self.assertFalse(a["sources"])
+        self.assertIn("schema", " ".join(a["warnings"]))
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("create table message(id text,time_created integer,data text)")
+            db.execute("create index recent on message(time_created)")
+            db.execute("create table session_message(id text, wrong_schema text)")
+            rows = [("copy", {"requestId": "r1"}), ("unique", {"modelID": "known"})]
+            db.executemany(
+                "insert into message values(?,?,?)",
+                [
+                    (
+                        i,
+                        MS,
+                        json.dumps(
+                            dict(
+                                role="assistant",
+                                providerID="claude-agent",
+                                tokens={"input": 100},
+                            )
+                            | extra
+                        ),
+                    )
+                    for i, extra in rows
+                ],
+            )
+        report = self.report()
+        self.assertEqual(report["tokens"]["last24Hours"]["total"], 200)
+        self.assertEqual(report["tokens"]["last24Hours"]["estimatedCostUSD"], 10)
+        self.assertTrue(report["tokens"]["agents"][2]["warnings"])
+
+    def test_sources_missing_idle_and_explicit_precedence(self):
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.projects.parent)
+        self.env["STANDUP_CLAUDE_DIRS"] = str(self.root / "absent")
+        self.log(self.projects, [claude(100)])
+        self.log(
+            self.sessions,
+            [
+                snapshot({"input_tokens": 50})
+                | {"timestamp": (NOW - dt.timedelta(days=40)).isoformat()}
+            ],
+        )
+        report = self.report()["tokens"]["agents"]
+        self.assertEqual(
+            (report[0]["sources"], report[0]["last30Days"]["total"]), (0, 0)
+        )
+        self.assertIn("absent", " ".join(report[0]["warnings"]))
+        self.assertEqual(
+            (report[1]["sources"], report[1]["last30Days"]["total"]), (1, 0)
+        )
+        self.env["STANDUP_CLAUDE_DIRS"] = (
+            " "
+            + str(self.projects.parent)
+            + " "
+            + os.pathsep
+            + " "
+            + str(self.root / "absent")
+        )
+        self.assertEqual(self.agent(0)["sources"], 1)
+
+    def test_invalid_utf8_and_unknown_speed(self):
+        a, b = claude(100, requestId="a"), claude(20, requestId="b")
+        b["message"]["usage"]["speed"] = "turbo-next"
+        self.log(self.projects, [a, b"\xff", b])
+        agent = self.agent(0)
+        self.assertEqual(agent["last24Hours"]["total"], 120)
+        self.assertIn("known", agent["last24Hours"]["unpricedModels"])
+        if not IS_BUN:
+            self.assertIn("UTF-8", " ".join(agent["warnings"]))
+
+    def search_stub(self, count=1, repeat=False, nodes=None):
+        if nodes is None:
+            nodes = [
+                dict(
+                    __typename="PullRequest",
+                    number=1,
+                    mergedAt=TS,
+                    repository={"nameWithOwner": "me/repo"},
+                )
+            ]
+        page = dict(
+            issueCount=count,
+            nodes=nodes,
+            pageInfo=dict(hasNextPage=repeat, endCursor="cursor" if repeat else None),
+        )
+        (self.root / "search").write_text(json.dumps({"data": {"search": page}}))
+        self.gh(
+            'case "$*" in *"viewer {"*) echo me;; *"search(type"*) cat "'
+            + str(self.root / "search")
+            + '";; *) exit 1;; esac'
+        )
+
+    def test_shipping(self):
+        for count, repeat, truncated in [
+            (1, False, False),
+            (1001, False, True),
+            (1, True, True),
+        ]:
+            self.search_stub(count, repeat)
+            report = self.report()
+            self.assertIsNotNone(report["github"])
+            for key in ["last24Hours", "last7Days", "last30Days"]:
+                self.assertEqual(report["github"][key]["mergedPrs"], 1)
+            self.assertEqual(report["github"]["truncated"], truncated)
+            self.assertEqual(
+                any(w.startswith("GitHub:") for w in report["warnings"]), truncated
+            )
+
+    def test_rest_deduplication(self):
+        rows = [
+            dict(closedAt=TS, number=7, repository={"nameWithOwner": name})
+            for name in ["me/a", "me/a", "me/b"]
+        ]
+        (self.root / "rest").write_text(json.dumps(rows))
+        self.gh(
+            'case "$*" in *"api user"*) echo me;; "search prs"*) cat "'
+            + str(self.root / "rest")
+            + '";; *) exit 1;; esac'
+        )
+        report = self.report()["github"]
+        self.assertEqual(
+            (report["source"], report["last24Hours"]["mergedPrs"]), ("rest", 2)
+        )
+
+    def test_github_timeout_reaps_child(self):
+        self.gh('echo $$ > "' + str(self.root / "pid") + '"; exec sleep 60')
+        self.log(self.projects, [claude(100, costUSD=9)])
+        report = self.report()
+        self.assertIsNone(report["github"])
+        self.assertTrue(report["warnings"])
+        self.assertEqual(report["tokens"]["last24Hours"]["total"], 100)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.root / "pid").read_text()), 0)
+
+    @unittest.skipUnless(
+        shutil.which("tmux"), "tmux required for terminal layout fixtures"
+    )
+    def test_terminal_layout(self):
+
+        socket = str(self.root / "tmux")
+
+        def tmux(*args):
+            return subprocess.check_output(
+                ["tmux", "-S", socket, *args],
+                env=self.env,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+
+        self.cache.unlink()
+        self.log(self.projects, [claude(100, costUSD=9)])
+        cmd = shlex.join(COMMAND)
+        for width, height in [(80, 24), (100, 24), (104, 36), (140, 36)]:
+            if not (self.root / "tmux").exists():
+                tmux("new-session", "-d", "-x", str(width), "-y", str(height), cmd)
+                self.addCleanup(
+                    subprocess.run,
+                    ["tmux", "-S", socket, "kill-server"],
+                    capture_output=True,
+                )
+            else:
+                tmux("resize-window", "-x", str(width), "-y", str(height))
+            end = time.monotonic() + 5
+            while True:
+                screen = tmux("capture-pane", "-p")
+                if (
+                    "GitHub unavailable" in screen
+                    and "$9.00" in screen
+                    and "quit" in screen
+                    and "warning" in screen
+                ):
+                    break
+                if time.monotonic() > end:
+                    self.fail(f"{width}x{height}\n{screen}")
+                time.sleep(0.05)
+            self.assertGreaterEqual(screen.count("$9.00"), 3, screen)
+            self.assertNotIn("No merged", screen)
+            self.assertIn("COST", screen)
+            if width == 140 and not IS_BUN:
+                output = self.root / "frames"
+                tmux("pipe-pane", "cat > " + shlex.quote(str(output)))
+                self.until(output.exists)
+                time.sleep(0.25)
+                before = output.stat().st_size
+                time.sleep(0.5)
+                self.assertEqual(
+                    output.stat().st_size, before, "idle dashboard wrote another frame"
+                )
+                tmux("send-keys", "2")
+                self.until(lambda: "showing 7 days" in tmux("capture-pane", "-p"))
+                self.assertGreater(output.stat().st_size, before)
+                tmux("send-keys", "1")
+        nodes = [
+            dict(
+                __typename="PullRequest",
+                number=i + 1,
+                mergedAt=TS,
+                repository={"nameWithOwner": f"org/r{i}"},
+            )
+            for i in range(10)
+        ]
+        self.search_stub(count=10, nodes=nodes)
+        tmux("resize-window", "-x", "100", "-y", "24")
+        tmux("send-keys", "r")
+        end = time.monotonic() + 5
+        while True:
+            screen = tmux("capture-pane", "-p")
+            if "org/r0" in screen:
+                break
+            if time.monotonic() > end:
+                self.fail(screen)
+            time.sleep(0.05)
+        if not IS_BUN:
+            self.assertTrue("org/r9" in screen or "more · see --json" in screen, screen)
+        tmux("send-keys", "q")
+
+    @unittest.skipUnless(
+        shutil.which("tmux"), "tmux needed for startup failure fixture"
+    )
+    def test_startup_restores_raw_mode(self):
+        if IS_BUN:
+            self.skipTest("Rust terminal guard")
+        # The shell and CLI share a controlling TTY. Close stdout's reader
+        # before launch to fail the first alternate-screen write.
+        runner = self.root / "startup.py"
+        runner.write_text("""import os, subprocess, sys, termios, json
+flags = lambda: repr(termios.tcgetattr(0))
+before = flags()
+r,w = os.pipe()
+os.close(r)
+run = subprocess.run(sys.argv[2:], stdout=w, stderr=subprocess.PIPE)
+os.close(w)
+with open(sys.argv[1],"w") as out:
+    json.dump([before == flags(),run.returncode,run.stderr.decode()],out)
+""")
+        result = self.root / "startup-result"
+        self.terminal([sys.executable, str(runner), str(result), *COMMAND])
+        self.until(result.exists)
+        restored, code, error = json.loads(result.read_text())
+        self.assertNotEqual(code, 0)
+        self.assertIn("pipe", error.lower())
+        self.assertTrue(restored)
+
+    def terminal(self, command):
+        socket = str(self.root / "tmux")
+        tmux = ["tmux", "-S", socket]
+        subprocess.run(
+            [*tmux, "new-session", "-d", "-x", "100", "-y", "24", shlex.join(command)],
+            env=self.env,
+            check=True,
+        )
+        self.addCleanup(subprocess.run, [*tmux, "kill-server"], capture_output=True)
+        return tmux
+
+    def until(self, condition, timeout=5):
+        end = time.monotonic() + timeout
+        while not condition():
+            if time.monotonic() >= end:
+                self.fail("timed out waiting for terminal fixture")
+            time.sleep(0.04)
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux needed for quit fixture")
+    def test_quit_during_collection(self):
+        pidfile = self.root / "pid"
+        self.gh('echo $$ > "' + str(pidfile) + '"; exec sleep 60')
+        tmux = self.terminal(COMMAND)
+        self.until(pidfile.exists)
+        pid = int(pidfile.read_text())
+        subprocess.run([*tmux, "send-keys", "q"], check=True)
+        self.until(
+            lambda: (
+                subprocess.run([*tmux, "has-session"], capture_output=True).returncode
+                != 0
+            ),
+            timeout=2,
+        )
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
