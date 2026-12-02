@@ -16,8 +16,10 @@ USAGE
 DASHBOARD KEYS
   Tab / left / right   Switch between 24 hours, 7 days, and 30 days
   1 / 2 / 3            Select a time period directly
-  r                    Refresh metrics
+  r                    Refresh metrics immediately
   q / Ctrl+C           Quit
+
+  Metrics refresh automatically every 5 minutes without hiding the dashboard.
 
 DATA
   Merged PRs authored by the active GitHub CLI account (@me).

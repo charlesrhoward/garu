@@ -11,6 +11,42 @@ import { cachedShare, formatCurrency, formatInteger, formatLocalTime, formatToke
 import { createLoadingState } from "./loading"
 import { PERIODS, type StandupData, type TokenUsage } from "./types"
 
+const AUTO_REFRESH_MS = 5 * 60 * 1000
+
+export function createRefreshSchedule(task: () => Promise<void>, intervalMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let running = false
+  let disposed = false
+
+  const scheduleNext = () => {
+    if (disposed) return
+    timer = setTimeout(() => void run(), intervalMs)
+  }
+
+  const run = async () => {
+    if (running || disposed) return
+    running = true
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+
+    try {
+      await task()
+    } finally {
+      running = false
+      scheduleNext()
+    }
+  }
+
+  return {
+    run,
+    dispose() {
+      disposed = true
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
+    },
+  }
+}
+
 const colors = {
   background: "#09090b",
   panel: "#101012",
@@ -70,14 +106,18 @@ export async function runDashboard(): Promise<void> {
   periodBar.add(periodDescription)
   main.add(periodBar)
 
-  const summary = box({ height: 4, flexDirection: "row", gap: 1 })
+  const summary = box({ height: 5, flexDirection: "row", gap: 1 })
   main.add(summary)
   const createCard = (label: string) => {
     const card = box({
       flexGrow: 1,
+      flexBasis: 0,
+      minWidth: 0,
       paddingX: 1,
       flexDirection: "column",
-      border: ["bottom"],
+      backgroundColor: colors.panel,
+      border: true,
+      borderStyle: "rounded",
       borderColor: colors.border,
     })
     card.add(text(label, colors.muted))
@@ -92,7 +132,6 @@ export async function runDashboard(): Promise<void> {
   const tokensCard = createCard("Total tokens")
   const outputCard = createCard("Output tokens")
   const costCard = createCard("Estimated cost")
-  const cacheCard = createCard("Cached tokens")
 
   const content = box({ flexGrow: 1, minHeight: 14, flexDirection: "row", gap: 1 })
   main.add(content)
@@ -154,7 +193,7 @@ export async function runDashboard(): Promise<void> {
     justifyContent: "space-between",
     backgroundColor: colors.panel,
   })
-  footer.add(text("tab / ← →  period    r  refresh    q  quit", colors.muted))
+  footer.add(text("tab / ← →  period    r  refresh · auto 5m    q  quit", colors.muted))
   const statusText = text("loading local activity…", colors.faint)
   footer.add(statusText)
   const loading = createLoadingState(renderer, statusText, colors)
@@ -187,8 +226,7 @@ export async function runDashboard(): Promise<void> {
     costCard.value.content = data.tokens.pricingSource
       ? `${formatCurrency(usage.estimatedCostUSD)}${data.tokens.unpricedModels.length > 0 ? "+" : ""}`
       : "—"
-    cacheCard.value.content = `${cachedShare(usage)}%`
-    for (const card of [prsCard, tokensCard, outputCard, costCard, cacheCard]) {
+    for (const card of [prsCard, tokensCard, outputCard, costCard]) {
       card.hint.content = period.label.toLowerCase()
     }
     accountText.content = data.github
@@ -252,11 +290,9 @@ export async function runDashboard(): Promise<void> {
     if (currentData) update(currentData)
   }
 
-  let refreshing = false
   let disposed = false
   const refresh = async () => {
-    if (refreshing || disposed) return
-    refreshing = true
+    if (disposed) return
     const initialLoad = currentData === null
     loading.setMode(initialLoad ? "initial" : "refresh")
     summary.visible = !initialLoad
@@ -275,18 +311,24 @@ export async function runDashboard(): Promise<void> {
         summary.visible = true
         content.visible = true
       }
-      refreshing = false
     }
   }
 
+  const refreshSchedule = createRefreshSchedule(refresh, AUTO_REFRESH_MS)
+  const dispose = () => {
+    disposed = true
+    refreshSchedule.dispose()
+  }
+  renderer.on("destroy", dispose)
+
   renderer.keyInput.on("keypress", (key) => {
     if (key.name === "q") {
-      disposed = true
+      dispose()
       renderer.destroy()
       return
     }
     if (key.name === "r") {
-      void refresh()
+      void refreshSchedule.run()
       return
     }
     if (key.name === "tab" || key.name === "right") selectPeriod(selectedPeriodIndex + 1)
@@ -295,5 +337,5 @@ export async function runDashboard(): Promise<void> {
   })
 
   updatePeriodTabs()
-  await refresh()
+  await refreshSchedule.run()
 }
