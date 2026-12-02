@@ -1,9 +1,9 @@
 import {
   BoxRenderable,
+  TextAttributes,
   TextRenderable,
   createCliRenderer,
   type BoxOptions,
-  type CliRenderer,
   type TextOptions,
 } from "@opentui/core"
 import { collectStandupData } from "./data"
@@ -11,21 +11,19 @@ import { cachedShare, formatInteger, formatLocalTime, formatTokens, padEnd, padS
 import type { StandupData, TokenUsage } from "./types"
 
 const colors = {
-  background: "#030703",
-  panel: "#071207",
-  border: "#2d8a45",
-  text: "#c8ffc8",
-  muted: "#6da872",
-  cyan: "#00e5ff",
-  green: "#39ff6a",
-  magenta: "#ff5fd2",
-  yellow: "#ffe66d",
-  orange: "#ff9f1c",
+  background: "#09090b",
+  panel: "#101012",
+  border: "#2b2b30",
+  text: "#f4f4f5",
+  muted: "#a1a1aa",
+  faint: "#62626b",
+  accent: "#b7f36b",
+  warning: "#fbbf24",
 }
 
 function activityBar(value: number, maximum: number, width: number): string {
   const filled = value > 0 ? Math.max(1, Math.round((value / Math.max(maximum, 1)) * width)) : 0
-  return `${"█".repeat(filled)}${"░".repeat(width - filled)}`
+  return `${"━".repeat(filled)}${"─".repeat(width - filled)}`
 }
 
 export async function runDashboard(): Promise<void> {
@@ -47,38 +45,36 @@ export async function runDashboard(): Promise<void> {
   })
   renderer.root.add(main)
 
-  const header = box({ height: 3, flexDirection: "row", justifyContent: "space-between" })
+  const header = box({ height: 2, flexDirection: "row", justifyContent: "space-between" })
   const branding = box({ flexDirection: "column" })
-  branding.add(text("★ S T A N D U P ★", colors.green))
-  branding.add(text("SHIP HAPPENS // RETRO DEV TELEMETRY", colors.yellow))
+  branding.add(text("standup", colors.text, { attributes: TextAttributes.BOLD }))
+  branding.add(text("shipping and agent activity", colors.faint))
   header.add(branding)
-  const accountText = text("● SCANNING…", colors.cyan, { alignSelf: "center" })
+  const accountText = text("connecting…", colors.muted, { alignSelf: "center" })
   header.add(accountText)
   main.add(header)
 
-  const summary = box({ height: 5, flexDirection: "row", gap: 1 })
+  const summary = box({ height: 4, flexDirection: "row", gap: 1 })
   main.add(summary)
-  const createCard = (label: string, hint: string, color: string) => {
+  const createCard = (label: string, hint: string, accent = false) => {
     const card = box({
       flexGrow: 1,
       paddingX: 1,
       flexDirection: "column",
-      backgroundColor: colors.panel,
-      border: true,
-      borderStyle: "double",
-      borderColor: color,
+      border: ["bottom"],
+      borderColor: colors.border,
     })
-    card.add(text(label, color))
-    const value = text("??", colors.text)
+    card.add(text(label, colors.muted))
+    const value = text("—", accent ? colors.accent : colors.text, { attributes: TextAttributes.BOLD })
     card.add(value)
-    card.add(text(hint, colors.muted))
+    card.add(text(hint, colors.faint))
     summary.add(card)
     return value
   }
-  const prs24 = createCard("PRS // 24H", ">>> MERGED", colors.green)
-  const prs7d = createCard("PRS // 7D", ">>> MERGED", colors.green)
-  const tokens24 = createCard("TOKENS // 24H", "CACHE ON!", colors.cyan)
-  const tokens7d = createCard("TOKENS // 7D", "CACHE ON!", colors.magenta)
+  const prs24 = createCard("PRs merged / 24h", "authored by you", true)
+  const prs7d = createCard("PRs merged / 7d", "authored by you")
+  const tokens24 = createCard("Tokens / 24h", "all coding agents")
+  const tokens7d = createCard("Tokens / 7d", "all coding agents")
 
   const content = box({ flexGrow: 1, minHeight: 14, flexDirection: "row", gap: 1 })
   main.add(content)
@@ -89,15 +85,25 @@ export async function runDashboard(): Promise<void> {
     flexDirection: "column",
     backgroundColor: colors.panel,
     border: true,
-    borderStyle: "double",
-    borderColor: colors.green,
-    title: " SHIPPING LEADERBOARD // 7D ",
-    titleColor: colors.yellow,
+    borderColor: colors.border,
+    title: " Shipping · 7 days ",
+    titleColor: colors.muted,
   })
-  const repositoryHeader = text("", colors.yellow)
+  const repositoryHeader = text("", colors.faint)
   repositoryPanel.add(repositoryHeader)
-  const repositoryLines = Array.from({ length: 10 }, () => text("", colors.text))
-  repositoryLines.forEach((line) => repositoryPanel.add(line))
+  const repositoryRows = Array.from({ length: 10 }, () => {
+    const row = box({ height: 1, flexDirection: "row" })
+    const rank = text("", colors.faint, { width: 3 })
+    const name = text("", colors.text)
+    const count = text("", colors.muted, { width: 5 })
+    const activity = text("", colors.accent, { width: 10 })
+    row.add(rank)
+    row.add(name)
+    row.add(count)
+    row.add(activity)
+    repositoryPanel.add(row)
+    return { rank, name, count, activity }
+  })
   content.add(repositoryPanel)
 
   const agentPanel = box({
@@ -106,101 +112,87 @@ export async function runDashboard(): Promise<void> {
     flexDirection: "column",
     backgroundColor: colors.panel,
     border: true,
-    borderStyle: "double",
-    borderColor: colors.magenta,
-    title: " AGENT TOKEN-O-METER ",
-    titleColor: colors.cyan,
+    borderColor: colors.border,
+    title: " Agent tokens ",
+    titleColor: colors.muted,
   })
-  const agentHeader = text("", colors.yellow)
+  const agentHeader = text("", colors.faint)
   agentPanel.add(agentHeader)
   const agentLines = Array.from({ length: 3 }, () => text("", colors.text))
-  const agentPowerLines = Array.from({ length: 3 }, () => text("", colors.muted))
-  agentLines.forEach((line, index) => {
-    agentPanel.add(line)
-    agentPanel.add(agentPowerLines[index]!)
-  })
-  const divider = text("════════════════════════════════════════", colors.border)
+  agentLines.forEach((line) => agentPanel.add(line))
+  const divider = text("", colors.border)
   agentPanel.add(divider)
-  const agentTotal = text("", colors.yellow)
+  const agentTotal = text("", colors.accent, { attributes: TextAttributes.BOLD })
   agentPanel.add(agentTotal)
-  const cacheText = text("", colors.cyan)
+  const cacheText = text("", colors.muted)
   agentPanel.add(cacheText)
-  const sourceText = text("", colors.muted)
+  const sourceText = text("", colors.faint)
   agentPanel.add(sourceText)
   content.add(agentPanel)
 
-  const footer = box({ height: 2, flexDirection: "row", justifyContent: "space-between" })
-  footer.add(text("[R] RE-SCAN   [Q] POWER OFF", colors.yellow))
-  const statusText = text("INSERT COIN…", colors.magenta)
+  const footer = box({
+    height: 1,
+    paddingX: 1,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    backgroundColor: colors.panel,
+  })
+  footer.add(text("r  refresh    q  quit", colors.muted))
+  const statusText = text("loading local activity…", colors.faint)
   footer.add(statusText)
   main.add(footer)
 
   const usageText = (usage: TokenUsage) => formatTokens(usage.total)
   const update = (data: StandupData) => {
-    prs24.content = data.github ? `» ${formatInteger(data.github.last24Hours)}` : "» —"
-    prs7d.content = data.github ? `» ${formatInteger(data.github.last7Days)}` : "» —"
-    tokens24.content = `» ${usageText(data.tokens.last24Hours)}`
-    tokens7d.content = `» ${usageText(data.tokens.last7Days)}`
+    prs24.content = data.github ? formatInteger(data.github.last24Hours) : "—"
+    prs7d.content = data.github ? formatInteger(data.github.last7Days) : "—"
+    tokens24.content = usageText(data.tokens.last24Hours)
+    tokens7d.content = usageText(data.tokens.last7Days)
     accountText.content = data.github
-      ? `● @${data.github.account} // ${formatLocalTime(data.generatedAt).toUpperCase()}`
-      : "!! GITHUB OFFLINE // LOCAL MODE"
+      ? `@${data.github.account} · ${formatLocalTime(data.generatedAt)}`
+      : "GitHub offline · local data"
 
-    const repositoryWidth = Math.max(8, Math.min(36, Math.floor(renderer.terminalWidth * 0.52) - 23))
-    repositoryHeader.content = `#  ${padEnd("REPOSITORY", repositoryWidth)}  PRS  ACTIVITY`
+    const repositoryWidth = Math.max(8, Math.min(38, Math.floor(renderer.terminalWidth * 0.52) - 22))
+    repositoryHeader.content = `#  ${padEnd("REPOSITORY", repositoryWidth)} ${padStart("PRS", 4)} ACTIVITY`
     const maximumMerged = data.github?.topRepositories[0]?.mergedPrs ?? 0
-    repositoryLines.forEach((line, index) => {
+    repositoryRows.forEach((row, index) => {
       const repository = data.github?.topRepositories[index]
-      line.content = repository
-        ? `${String(index + 1).padStart(2, "0")} ${padEnd(repository.name, repositoryWidth)} ${padStart(formatInteger(repository.mergedPrs), 4)} ${activityBar(repository.mergedPrs, maximumMerged, 10)}`
-        : index === 0 && data.github?.topRepositories.length === 0
-          ? "> NO SHIPS YET — GO MAKE IT RAIN!"
-          : ""
-      line.fg = index === 0
-        ? colors.yellow
-        : index === 1
-          ? colors.cyan
-          : index === 2
-            ? colors.magenta
-            : index % 2 === 0
-              ? colors.muted
-              : colors.text
+      row.rank.content = repository ? String(index + 1).padStart(2, "0") : ""
+      row.name.content = repository ? padEnd(repository.name, repositoryWidth) : ""
+      row.count.content = repository ? padStart(formatInteger(repository.mergedPrs), 4) : ""
+      row.activity.content = repository ? activityBar(repository.mergedPrs, maximumMerged, 10) : ""
+      row.name.fg = index === 0 ? colors.text : colors.muted
+      if (index === 0 && data.github?.topRepositories.length === 0) {
+        row.rank.content = ""
+        row.name.content = "No merged pull requests in this window."
+        row.name.fg = colors.faint
+      }
     })
 
     const compact = renderer.terminalWidth < 100
     agentHeader.content = compact ? "AGENT          24H      7D" : "AGENT          24H       7D   7D OUTPUT"
-    divider.content = "═".repeat(compact ? 28 : 40)
-    const maximumAgentTokens = Math.max(...data.tokens.agents.map((agent) => agent.last7Days.total), 1)
-    const agentColors = [colors.green, colors.cyan, colors.magenta]
+    divider.content = "─".repeat(compact ? 30 : 41)
     data.tokens.agents.forEach((agent, index) => {
       const line = agentLines[index]
-      const powerLine = agentPowerLines[index]
-      if (!line || !powerLine) return
-      const name = agent.agent.toUpperCase()
+      if (!line) return
       const offline = agent.sources === 0 && agent.last7Days.total === 0
       line.content = offline
-        ? `${padEnd(name, 12)}  NO LOCAL SOURCE`
+        ? `${padEnd(agent.agent, 12)}  no local source`
         : compact
-          ? `${padEnd(name, 12)}  ${padStart(usageText(agent.last24Hours), 7)}  ${padStart(usageText(agent.last7Days), 7)}`
-          : `${padEnd(name, 12)}  ${padStart(usageText(agent.last24Hours), 7)}  ${padStart(usageText(agent.last7Days), 7)}  ${padStart(formatTokens(agent.last7Days.output), 9)}`
-      const share = data.tokens.last7Days.total === 0
-        ? 0
-        : Math.round((agent.last7Days.total / data.tokens.last7Days.total) * 100)
-      powerLine.content = offline
-        ? "  ░ OFFLINE // NO LOCAL LOGS"
-        : `  POWER [${activityBar(agent.last7Days.total, maximumAgentTokens, 8)}] ${share}% OF TOTAL`
-      line.fg = agentColors[index] ?? colors.text
-      powerLine.fg = agentColors[index] ?? colors.muted
+          ? `${padEnd(agent.agent, 12)}  ${padStart(usageText(agent.last24Hours), 7)}  ${padStart(usageText(agent.last7Days), 7)}`
+          : `${padEnd(agent.agent, 12)}  ${padStart(usageText(agent.last24Hours), 7)}  ${padStart(usageText(agent.last7Days), 7)}  ${padStart(formatTokens(agent.last7Days.output), 9)}`
+      line.fg = offline ? colors.faint : colors.text
     })
     agentTotal.content = compact
-      ? `${padEnd("TOTAL", 12)}  ${padStart(usageText(data.tokens.last24Hours), 7)}  ${padStart(usageText(data.tokens.last7Days), 7)}`
-      : `${padEnd("TOTAL", 12)}  ${padStart(usageText(data.tokens.last24Hours), 7)}  ${padStart(usageText(data.tokens.last7Days), 7)}  ${padStart(formatTokens(data.tokens.last7Days.output), 9)}`
-    cacheText.content = `CACHE BOOST ${cachedShare(data.tokens.last7Days)}% // INCLUDED`
+      ? `${padEnd("Total", 12)}  ${padStart(usageText(data.tokens.last24Hours), 7)}  ${padStart(usageText(data.tokens.last7Days), 7)}`
+      : `${padEnd("Total", 12)}  ${padStart(usageText(data.tokens.last24Hours), 7)}  ${padStart(usageText(data.tokens.last7Days), 7)}  ${padStart(formatTokens(data.tokens.last7Days.output), 9)}`
+    cacheText.content = `${cachedShare(data.tokens.last7Days)}% cached · included in totals`
     const sources = data.tokens.agents.reduce((total, agent) => total + agent.sources, 0)
-    sourceText.content = `${sources} LOCAL SOURCES // ROLLING CLOCK`
+    sourceText.content = `${sources} local sources · rolling windows`
     statusText.content = data.warnings.length > 0
-      ? `!! ${data.warnings.length} ALERT${data.warnings.length === 1 ? "" : "S"} // --JSON FOR DETAILS`
-      : `● ONLINE // ${formatLocalTime(data.generatedAt).toUpperCase()}`
-    statusText.fg = data.warnings.length > 0 ? colors.orange : colors.green
+      ? `${data.warnings.length} warning${data.warnings.length === 1 ? "" : "s"} · --json for details`
+      : `updated ${formatLocalTime(data.generatedAt)}`
+    statusText.fg = data.warnings.length > 0 ? colors.warning : colors.accent
   }
 
   let refreshing = false
@@ -208,15 +200,15 @@ export async function runDashboard(): Promise<void> {
   const refresh = async () => {
     if (refreshing || disposed) return
     refreshing = true
-    statusText.content = "↻ RE-SCANNING…"
-    statusText.fg = colors.cyan
+    statusText.content = "refreshing…"
+    statusText.fg = colors.muted
     try {
       const data = await collectStandupData()
       if (!disposed) update(data)
     } catch (error) {
       if (!disposed) {
-        statusText.content = truncate((error as Error).message, renderer.terminalWidth - 30).toUpperCase()
-        statusText.fg = colors.orange
+        statusText.content = truncate((error as Error).message, renderer.terminalWidth - 24)
+        statusText.fg = colors.warning
       }
     } finally {
       refreshing = false
