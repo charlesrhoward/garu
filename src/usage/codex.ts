@@ -1,7 +1,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { AgentUsage, CollectorOptions, TokenEvent, TokenUsage } from "../types"
-import { findRecentFiles, mapConcurrent, readLines, splitConfiguredPaths } from "./files"
+import { findLogs, mapConcurrent, readLines, splitConfiguredPaths, uniquePaths } from "./files"
 import { DAY_MS, emptyUsage, numeric, preferDuplicate, summarizeAgent } from "./usage"
 
 interface CodexTokenUsage {
@@ -22,6 +22,7 @@ interface CodexRow {
   response_id?: string
   usage?: CodexTokenUsage
   payload?: {
+    id?: string
     type?: string
     model?: string
     model_name?: string
@@ -47,8 +48,8 @@ function normalizeUsage(raw: CodexTokenUsage, includesReasoning: boolean): Token
   const inputWithCache = numeric(raw.input_tokens)
   const cacheRead = numeric(raw.cached_input_tokens)
   const input = Math.max(0, inputWithCache - cacheRead)
-  const output = numeric(raw.output_tokens)
-  const reasoning = includesReasoning ? 0 : numeric(raw.reasoning_output_tokens)
+  const reasoning = numeric(raw.reasoning_output_tokens)
+  const output = Math.max(0, numeric(raw.output_tokens) - (includesReasoning ? reasoning : 0))
   const cacheWrite = numeric(raw.cache_write_input_tokens ?? raw.cache_creation_tokens)
   return {
     input,
@@ -56,7 +57,7 @@ function normalizeUsage(raw: CodexTokenUsage, includesReasoning: boolean): Token
     reasoning,
     cacheRead,
     cacheWrite,
-    total: input + output + reasoning + cacheRead + cacheWrite,
+    total: numeric(raw.total_tokens) || input + output + reasoning + cacheRead + cacheWrite,
     estimatedCostUSD: 0,
   }
 }
@@ -69,14 +70,6 @@ function subtractUsage(current: TokenUsage, previous: TokenUsage): TokenUsage | 
   return delta
 }
 
-function sameUsage(left: TokenUsage, right: TokenUsage): boolean {
-  return left.total === right.total &&
-    left.input === right.input &&
-    left.output === right.output &&
-    left.cacheRead === right.cacheRead &&
-    left.cacheWrite === right.cacheWrite
-}
-
 function sameRawUsage(left: CodexTokenUsage, right: CodexTokenUsage): boolean {
   return (left.input_tokens ?? 0) === (right.input_tokens ?? 0) &&
     (left.cached_input_tokens ?? 0) === (right.cached_input_tokens ?? 0) &&
@@ -84,11 +77,6 @@ function sameRawUsage(left: CodexTokenUsage, right: CodexTokenUsage): boolean {
     (left.output_tokens ?? 0) === (right.output_tokens ?? 0) &&
     (left.reasoning_output_tokens ?? 0) === (right.reasoning_output_tokens ?? 0) &&
     (left.total_tokens ?? 0) === (right.total_tokens ?? 0)
-}
-
-function eventId(timestamp: number, usage: TokenUsage, responseId?: string): string {
-  if (responseId) return `response:${responseId}`
-  return [timestamp, usage.input, usage.output, usage.reasoning, usage.cacheRead, usage.cacheWrite].join(":")
 }
 
 function serviceTier(value: string | undefined): TokenEvent["speed"] {
@@ -99,28 +87,22 @@ function serviceTier(value: string | undefined): TokenEvent["speed"] {
 }
 
 async function readCodexFile(path: string, sinceMs: number): Promise<TokenEvent[]> {
-  const events: TokenEvent[] = []
-  const pending = new Map<string, { event: TokenEvent; rawUsage: CodexTokenUsage; threadRawUsage?: CodexTokenUsage }>()
-  const emitted = new Map<string, CodexTokenUsage>()
-  const compactedResponseIds = new Set<string>()
-  let latestResponseId: string | undefined
-  let previous: TokenUsage | null = null
+  const events = new Map<string, TokenEvent>()
+  let session = path
+  let ordinal = 0
+  let previous: TokenUsage | undefined
+  let pending: { id: string; raw: CodexTokenUsage; thread?: CodexTokenUsage } | undefined
+  let anonymous: { id: string; raw: CodexTokenUsage; total: CodexTokenUsage } | undefined
+  let previousSnapshotId: string | undefined
   let currentModel: string | undefined
   let currentSpeed: TokenEvent["speed"] = "standard"
 
-  const emitPending = (responseId: string) => {
-    const record = pending.get(responseId)
-    if (!record || emitted.has(responseId)) return
-    if (record.event.timestamp >= sinceMs) events.push(record.event)
-    emitted.set(responseId, record.rawUsage)
-    pending.delete(responseId)
-  }
-
   await readLines(path, (line) => {
-    if (!line.includes('"usage"') && !line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"thread_settings_applied"') && !line.includes('"compacted"')) return
+    if (!line.includes('"usage"') && !line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"thread_settings_applied"') && !line.includes('"session_meta"')) return
     try {
       const row = JSON.parse(line) as CodexRow
       const payload = row.payload
+      if (row.type === "session_meta") { session = payload?.id ?? session; return }
       if (row.type === "turn_context") {
         currentModel = payload?.model ?? payload?.model_name ?? currentModel
         return
@@ -130,14 +112,6 @@ async function readCodexFile(path: string, sinceMs: number): Promise<TokenEvent[
         currentSpeed = serviceTier(payload.thread_settings?.service_tier)
         return
       }
-      if (row.type === "compacted") {
-        if (payload?.compaction_response_id) {
-          compactedResponseIds.add(payload.compaction_response_id)
-          emitPending(payload.compaction_response_id)
-        }
-        return
-      }
-
       const timestamp = row.timestamp ? Date.parse(row.timestamp) : Number.NaN
       if (!Number.isFinite(timestamp)) return
       const model = payload?.model ?? payload?.model_name ?? payload?.info?.model ?? payload?.info?.model_name ?? row.model ?? currentModel
@@ -145,21 +119,21 @@ async function readCodexFile(path: string, sinceMs: number): Promise<TokenEvent[
       if (directUsage) {
         const responseId = row.response_id ?? payload?.response_id
         const usage = normalizeUsage(directUsage, true)
-        if (responseId && usage.total > 0 && !emitted.has(responseId)) {
-          latestResponseId = responseId
-          if (compactedResponseIds.has(responseId)) {
-            if (timestamp >= sinceMs) {
-              events.push({ id: eventId(timestamp, usage, responseId), timestamp, usage, model, speed: currentSpeed })
-            }
-            emitted.set(responseId, directUsage)
-          } else if (!pending.has(responseId)) {
-            pending.set(responseId, {
-              event: { id: eventId(timestamp, usage, responseId), timestamp, usage, model, speed: currentSpeed },
-              rawUsage: directUsage,
-              threadRawUsage: payload?.thread_token_usage,
-            })
-          }
+        if (!responseId || !usage.total) return
+        const id = `response:${responseId}`
+        if (!events.has(id) && anonymous && (sameRawUsage(anonymous.raw, directUsage) ||
+            (payload?.thread_token_usage && sameRawUsage(anonymous.total, payload.thread_token_usage)))) {
+          const copy = events.get(anonymous.id)!
+          events.delete(copy.id)
+          preferDuplicate(events, { ...copy, id })
+          previousSnapshotId = id
+          anonymous = undefined
+          pending = undefined
+        } else {
+          anonymous = undefined
+          pending = { id, raw: directUsage, thread: payload?.thread_token_usage }
         }
+        preferDuplicate(events, { id, timestamp, usage, model, speed: currentSpeed })
         return
       }
 
@@ -167,43 +141,36 @@ async function readCodexFile(path: string, sinceMs: number): Promise<TokenEvent[
       const info = payload.info
       if (!info?.last_token_usage || !info.total_token_usage) return
       const includesReasoning = info.last_usage_includes_reasoning !== false
-      const current = normalizeUsage(info.total_token_usage, includesReasoning)
+      const current = normalizeUsage(info.total_token_usage, true)
       const last = normalizeUsage(info.last_token_usage, includesReasoning)
-      let usage = last
-
-      if (previous) {
-        if (sameUsage(current, previous)) return
-        usage = subtractUsage(current, previous) ?? last
+      const explicitId = payload.response_id ?? row.response_id
+      let id = explicitId ? `response:${explicitId}` : undefined
+      const repeated = previous && current.total === previous.total
+      if (!id && pending && (sameRawUsage(pending.raw, info.last_token_usage) ||
+          (pending.thread && sameRawUsage(pending.thread, info.total_token_usage)))) id = pending.id
+      if (repeated && id && anonymous && previousSnapshotId === anonymous.id) {
+        const earlier = events.get(anonymous.id)!
+        events.delete(anonymous.id)
+        preferDuplicate(events, { ...earlier, id })
+        anonymous = undefined
       }
+      if (repeated && !id) id = previousSnapshotId
+      let usage = previous && !repeated ? subtractUsage(current, previous) ?? last : last
+      if (usage.total === last.total && last.input + last.output + last.reasoning + last.cacheRead + last.cacheWrite === last.total) usage = last
       previous = current
-
-      let responseId = payload.response_id
-      if (latestResponseId) {
-        const record = pending.get(latestResponseId)
-        if (record && (sameRawUsage(record.rawUsage, info.last_token_usage) || (record.threadRawUsage && sameRawUsage(record.threadRawUsage, info.total_token_usage)))) {
-          responseId = latestResponseId
-          emitted.set(latestResponseId, record.rawUsage)
-          pending.delete(latestResponseId)
-        } else if (emitted.has(latestResponseId) && sameRawUsage(emitted.get(latestResponseId)!, info.last_token_usage)) {
-          latestResponseId = undefined
-          return
-        }
-        latestResponseId = undefined
-      }
-
-      if (timestamp < sinceMs || usage.total === 0) return
-      events.push({
-        id: eventId(timestamp, usage, responseId),
-        timestamp,
-        usage,
-        model,
-        speed: currentSpeed,
-      })
+      pending = undefined
+      if (!usage.total) return
+      if (!id) {
+        id = JSON.stringify([session, timestamp, ++ordinal, current.total])
+        anonymous = { id, raw: info.last_token_usage, total: info.total_token_usage }
+      } else if (anonymous?.id !== id) anonymous = undefined
+      previousSnapshotId = id
+      preferDuplicate(events, { id, timestamp, usage, model, speed: currentSpeed })
     } catch {
       return
     }
   })
-  return events
+  return [...events.values()].filter(e => e.timestamp >= sinceMs)
 }
 
 export async function collectCodexUsage(options: CollectorOptions = {}): Promise<AgentUsage> {
@@ -211,17 +178,18 @@ export async function collectCodexUsage(options: CollectorOptions = {}): Promise
   const homeDir = options.homeDir ?? homedir()
   const env = options.env ?? process.env
   const configured = splitConfiguredPaths(env.STANDUP_CODEX_DIRS)
-  const profiles = configured.length > 0 ? configured : [join(homeDir, ".codex")]
+  const profiles = configured.length > 0 ? configured : [env.CODEX_HOME || join(homeDir, ".codex")]
   const sinceMs = now.getTime() - 30 * DAY_MS
   const events = new Map<string, TokenEvent>()
   const warnings: string[] = []
   let sources = 0
 
-  await mapConcurrent(profiles, 3, async (profile) => {
+  await mapConcurrent(await uniquePaths(profiles), 3, async (profile) => {
     const roots = [join(profile, "sessions"), join(profile, "archived_sessions")]
-    const recent = await Promise.all(roots.map((root) => findRecentFiles(root, sinceMs, ".jsonl")))
+    const recent = await Promise.all(roots.map((root) => findLogs(root)))
     const files = recent.flatMap((result) => result.files)
-    if (files.length > 0) sources++
+    if (recent.some((r) => r.readable)) sources++
+    else if (configured.length) warnings.push(`Codex: missing or unreadable sessions in ${profile}`)
     warnings.push(...recent.flatMap((result) => result.warnings))
     await mapConcurrent(files, 4, async (path) => {
       try {

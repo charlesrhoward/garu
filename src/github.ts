@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import type { CollectorOptions, GitHubMetrics, RepositoryShipping, ShippingWindow } from "./types"
 import { DAY_MS } from "./usage/usage"
 
@@ -12,6 +13,7 @@ interface GitHubPullRequest {
 interface GraphQLResponse {
   data?: {
     search?: {
+      issueCount?: number
       pageInfo: {
         hasNextPage: boolean
         endCursor: string | null
@@ -30,6 +32,7 @@ interface GraphQLResponse {
 
 const SEARCH_QUERY = `query($q: String!, $cursor: String) {
   search(type: ISSUE, query: $q, first: 100, after: $cursor) {
+    issueCount
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
@@ -42,22 +45,37 @@ const SEARCH_QUERY = `query($q: String!, $cursor: String) {
   }
 }`
 
-async function runGitHub(args: string[]): Promise<string> {
-  const process = Bun.spawn(["gh", ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...globalThis.process.env, GH_NO_UPDATE_NOTIFIER: "1", GH_PAGER: "cat" },
-  })
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(process.stdout).text(),
-    new Response(process.stderr).text(),
-    process.exited,
-  ])
-  if (exitCode !== 0) throw new Error(stderr.trim() || `gh exited with status ${exitCode}`)
-  return stdout
+type Run = (args: string[]) => Promise<string>
+
+function githubRunner(signal: AbortSignal): Run {
+  return async (args) => {
+    signal.throwIfAborted()
+    return new Promise<string>((resolve, reject) => {
+      const grouped = process.platform !== "win32"
+      const child = spawn("gh", args, { detached: grouped, stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1", GH_PAGER: "cat" } })
+      const stdout: Buffer[] = [], stderr: Buffer[] = []
+      const abort = () => {
+        try {
+          if (grouped && child.pid) process.kill(-child.pid, "SIGKILL")
+          else child.kill("SIGKILL")
+        } catch { /* Already exited. */ }
+        reject(new Error("GitHub collection cancelled or timed out"))
+      }
+      signal.addEventListener("abort", abort, { once: true })
+      child.stdout.on("data", chunk => stdout.push(chunk))
+      child.stderr.on("data", chunk => stderr.push(chunk))
+      child.on("error", reject)
+      child.on("close", code => {
+        signal.removeEventListener("abort", abort)
+        if (code === 0) resolve(Buffer.concat(stdout).toString())
+        else reject(new Error(Buffer.concat(stderr).toString().trim() || `gh exited with status ${code}`))
+      })
+    })
+  }
 }
 
-async function fetchRest(account: string, since: Date): Promise<{
+async function fetchRest(account: string, since: Date, runGitHub: Run): Promise<{
   pullRequests: GitHubPullRequest[]
   truncated: boolean
   source: "rest"
@@ -79,10 +97,11 @@ async function fetchRest(account: string, since: Date): Promise<{
     "number,closedAt,repository",
   ])
   const pullRequests = JSON.parse(output) as GitHubPullRequest[]
-  return { pullRequests, truncated: pullRequests.length === 1000, source: "rest" }
+  const unique = new Map(pullRequests.map(pr => [`${pr.repository.nameWithOwner}#${pr.number}`,pr]))
+  return { pullRequests: [...unique.values()], truncated: pullRequests.length >= 1000, source: "rest" }
 }
 
-async function fetchGraphQL(account: string, since: Date): Promise<{
+async function fetchGraphQL(account: string, since: Date, runGitHub: Run): Promise<{
   pullRequests: GitHubPullRequest[]
   truncated: boolean
   source: "graphql"
@@ -91,15 +110,24 @@ async function fetchGraphQL(account: string, since: Date): Promise<{
   const pullRequests: GitHubPullRequest[] = []
   const seen = new Set<string>()
   let cursor: string | null = null
+  const cursors = new Set<string>()
+  let count = 0
   let hasNextPage = true
 
   while (hasNextPage && pullRequests.length < 1000) {
     const args = ["api", "graphql", "-f", `query=${SEARCH_QUERY}`, "-f", `q=${query}`]
     if (cursor) args.push("-f", `cursor=${cursor}`)
-    const response = JSON.parse(await runGitHub(args)) as GraphQLResponse
+    let response: GraphQLResponse
+    try {
+      response = JSON.parse(await runGitHub(args)) as GraphQLResponse
+    } catch (error) {
+      if (pullRequests.length) break
+      throw error
+    }
     const search = response.data?.search
     if (!search) throw new Error("GraphQL returned no search data")
 
+    count = Math.max(count,search.issueCount ?? 0)
     for (const node of search.nodes) {
       if (node?.__typename !== "PullRequest" || !node.mergedAt || !node.repository) continue
       const key = `${node.repository.nameWithOwner}#${node.number ?? pullRequests.length}`
@@ -113,10 +141,11 @@ async function fetchGraphQL(account: string, since: Date): Promise<{
     }
     hasNextPage = search.pageInfo.hasNextPage
     cursor = search.pageInfo.endCursor
-    if (!cursor) break
+    if (!cursor || cursors.has(cursor) || cursors.size >= 9) break
+    cursors.add(cursor)
   }
 
-  return { pullRequests, truncated: hasNextPage, source: "graphql" }
+  return { pullRequests, truncated: hasNextPage || count > pullRequests.length, source: "graphql" }
 }
 
 function summarizeWindow(
@@ -148,14 +177,17 @@ export async function collectGitHub(options: CollectorOptions = {}): Promise<Git
   const now = options.now ?? new Date()
   const nowMs = now.getTime()
   const since = new Date(nowMs - 30 * DAY_MS)
-  const account = (await runGitHub(["api", "user", "--jq", ".login"])).trim()
+  const deadline = AbortSignal.timeout(15000)
+  const runGitHub = githubRunner(options.signal ? AbortSignal.any([deadline,options.signal]) : deadline)
+  const account = (await runGitHub(["api","graphql","-f","query={ viewer { login } }","--jq",".data.viewer.login"])
+    .catch(() => runGitHub(["api","user","--jq",".login"]))).trim()
   let result: Awaited<ReturnType<typeof fetchRest>> | Awaited<ReturnType<typeof fetchGraphQL>>
 
   try {
-    result = await fetchGraphQL(account, since)
+    result = await fetchGraphQL(account, since, runGitHub)
   } catch (graphqlError) {
     try {
-      result = await fetchRest(account, since)
+      result = await fetchRest(account, since, runGitHub)
     } catch (restError) {
       throw new Error(`${(graphqlError as Error).message}; REST fallback: ${(restError as Error).message}`)
     }

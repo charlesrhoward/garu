@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { AgentUsage, CollectorOptions, TokenEvent, TokenUsage } from "../types"
-import { splitConfiguredPaths } from "./files"
+import { splitConfiguredPaths, uniquePaths } from "./files"
 import { DAY_MS, numeric, preferDuplicate, summarizeAgent } from "./usage"
 
 interface OpenCodeRow {
@@ -24,6 +24,9 @@ interface OpenCodeTokens {
 }
 
 interface OpenCodeData {
+  requestId?: string
+  messageId?: string
+  role?: string
   tokens?: OpenCodeTokens
   modelID?: string
   providerID?: string
@@ -56,28 +59,34 @@ function normalizeUsage(tokens: OpenCodeTokens): TokenUsage {
   }
 }
 
-function readDatabase(path: string, sinceMs: number): TokenEvent[] {
+function readDatabase(path: string, sinceMs: number, warnings: string[], identities: Set<string>): TokenEvent[] {
   const database = new Database(path, { readonly: true })
   const events: TokenEvent[] = []
 
   try {
     const tables = database.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
     const existingTables = new Set(tables.map((table) => table.name))
+    if (!["message", "session_message"].some(t => existingTables.has(t))) throw new Error("unsupported schema: no message table")
+    let readable = 0
     for (const table of ["message", "session_message"] as const) {
       if (!existingTables.has(table)) continue
+      try {
       const roleFilter = table === "message"
-        ? "json_extract(data, '$.role') = 'assistant'"
+        ? "1"
         : "type IN ('assistant', 'compaction')"
       const rows = database.query(`
         SELECT id, time_created, data FROM ${table}
-        WHERE time_created >= ? AND ${roleFilter}
-          AND json_extract(data, '$.tokens') IS NOT NULL
-      `).all(Math.floor(sinceMs / 1000)) as OpenCodeRow[]
+        WHERE ((time_created >= ? AND time_created < 100000000000) OR time_created >= ?) AND ${roleFilter}
+      `).all(Math.ceil(sinceMs / 1000), sinceMs) as OpenCodeRow[]
 
+      readable++
       for (const row of rows) {
         try {
           const data = JSON.parse(row.data) as OpenCodeData
-          if (!data.tokens || data.providerID === "claude-agent" || data.model?.providerID === "claude-agent") continue
+          if (!data.tokens || (table === "message" && data.role !== "assistant")) continue
+          const provider = data.model?.providerID ?? data.providerID
+          if (provider === "claude-agent" && [row.id,data.messageId,data.requestId].some(id => id && identities.has(id))) continue
+          const model = data.model?.id ?? data.model?.modelID ?? data.modelID
           const usage = normalizeUsage(data.tokens)
           if (usage.total === 0) continue
           const created = data.time?.created ?? row.time_created
@@ -87,14 +96,17 @@ function readDatabase(path: string, sinceMs: number): TokenEvent[] {
             id: row.id,
             timestamp,
             usage,
-            model: data.model?.id ?? data.model?.modelID ?? data.modelID,
+            model: provider && model && !model.startsWith(provider + "/") ? `${provider}/${model}` : model,
             recordedCostUSD: data.cost,
           })
         } catch {
+          warnings.push(`OpenCode: skipped invalid row in ${table}`)
           continue
         }
       }
+      } catch (error) { warnings.push(`OpenCode: ${table}: ${(error as Error).message}`) }
     }
+    if (!readable) throw new Error("no readable message table")
   } finally {
     database.close()
   }
@@ -102,7 +114,7 @@ function readDatabase(path: string, sinceMs: number): TokenEvent[] {
   return events
 }
 
-export async function collectOpenCodeUsage(options: CollectorOptions = {}): Promise<AgentUsage> {
+export async function collectOpenCodeUsage(options: CollectorOptions = {}, identities = new Set<string>()): Promise<AgentUsage> {
   const now = options.now ?? new Date()
   const homeDir = options.homeDir ?? homedir()
   const env = options.env ?? process.env
@@ -110,19 +122,21 @@ export async function collectOpenCodeUsage(options: CollectorOptions = {}): Prom
   const databases = configured.length > 0
     ? configured
     : [join(homeDir, ".local", "share", "opencode", "opencode.db")]
-  const existing = databases.filter((path) => existsSync(path))
+  const existing = (await uniquePaths(databases)).filter((path) => existsSync(path))
   const events = new Map<string, TokenEvent>()
   const warnings: string[] = []
 
+  let sources = 0
   for (const path of existing) {
     try {
-      for (const event of readDatabase(path, now.getTime() - 30 * DAY_MS)) {
+      for (const event of readDatabase(path, now.getTime() - 30 * DAY_MS, warnings, identities)) {
         preferDuplicate(events, event)
       }
+      sources++
     } catch (error) {
       warnings.push(`OpenCode: ${(error as Error).message}`)
     }
   }
 
-  return summarizeAgent("OpenCode", existing.length, [...events.values()], now, warnings, options.pricing)
+  return summarizeAgent("OpenCode", sources, [...events.values()], now, warnings, options.pricing)
 }

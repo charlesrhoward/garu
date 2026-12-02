@@ -29,14 +29,15 @@ DATA
   otherwise. JSON includes estimatedCostUSD and unpricedModels for every window.
   Set STANDUP_PRICING_OFFLINE=1 to use only cached prices.
 
-LOCAL SOURCE OVERRIDES (colon-separated)
-  STANDUP_CLAUDE_DIRS   Claude profile directories; default: ~/.claude*
-  STANDUP_CODEX_DIRS    Codex profile directories; default: ~/.codex
+LOCAL SOURCE OVERRIDES (platform path separator)
+  STANDUP_CLAUDE_DIRS   Claude profile directories; default: CLAUDE_CONFIG_DIR or ~/.claude*
+  STANDUP_CODEX_DIRS    Codex profile directories; default: CODEX_HOME or ~/.codex
   STANDUP_OPENCODE_DBS  OpenCode database paths
 `
 
 async function main() {
   const args = new Set(process.argv.slice(2))
+  for (const arg of args) if (!["--json","--help","-h","--version","-v"].includes(arg)) throw new Error(`Unknown option: ${arg}\n\n${HELP}`)
   if (args.has("--help") || args.has("-h")) {
     console.log(HELP)
     return
@@ -50,12 +51,6 @@ async function main() {
     console.log(JSON.stringify(data, null, 2))
     return
   }
-  if (args.size > 0) {
-    console.error(`Unknown option: ${[...args].join(", ")}\n\n${HELP}`)
-    process.exitCode = 1
-    return
-  }
-
   const { runDashboard } = await import("./dashboard")
   await runDashboard()
 }

@@ -2,8 +2,8 @@ import { homedir } from "node:os"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { AgentUsage, CollectorOptions, TokenEvent, TokenUsage } from "../types"
-import { findRecentFiles, mapConcurrent, readLines, splitConfiguredPaths } from "./files"
-import { DAY_MS, numeric, preferDuplicate, summarizeAgent } from "./usage"
+import { findLogs, mapConcurrent, readLines, splitConfiguredPaths, uniquePaths } from "./files"
+import { numeric, preferDuplicate, summarizeAgent } from "./usage"
 
 interface CacheSplit {
   ephemeral_5m_input_tokens?: number
@@ -66,8 +66,8 @@ async function discoverProfiles(homeDir: string): Promise<string[]> {
         .map(async (entry) => {
           const profile = join(homeDir, entry.name)
           try {
-            const projects = await readdir(join(profile, "projects"))
-            return projects.length > 0 ? profile : null
+            await readdir(join(profile, "projects"))
+            return profile
           } catch {
             return null
           }
@@ -81,7 +81,7 @@ async function discoverProfiles(homeDir: string): Promise<string[]> {
 
 function messageCacheSplit(iterations: ClaudeIteration[] | undefined): CacheSplit | null {
   const messages = iterations?.filter((iteration) => iteration.type === "message") ?? []
-  if (messages.length === 0 || messages.some((iteration) => !iteration.cache_creation)) return null
+  if (messages.length === 0 || messages.some((i) => i.cache_creation?.ephemeral_5m_input_tokens == null && i.cache_creation?.ephemeral_1h_input_tokens == null)) return null
   return {
     ephemeral_5m_input_tokens: messages.reduce((total, iteration) => total + numeric(iteration.cache_creation?.ephemeral_5m_input_tokens), 0),
     ephemeral_1h_input_tokens: messages.reduce((total, iteration) => total + numeric(iteration.cache_creation?.ephemeral_1h_input_tokens), 0),
@@ -96,6 +96,8 @@ function normalizeUsage(fields: UsageFields, split = fields.cache_creation): {
   const input = numeric(fields.input_tokens)
   const output = numeric(fields.output_tokens)
   const cacheRead = numeric(fields.cache_read_input_tokens)
+  const splitTotal = numeric(split?.ephemeral_5m_input_tokens) + numeric(split?.ephemeral_1h_input_tokens)
+  if ((split?.ephemeral_5m_input_tokens == null && split?.ephemeral_1h_input_tokens == null) || (fields.cache_creation_input_tokens != null && fields.cache_creation_input_tokens !== splitTotal)) split = undefined
   const cacheWrite = split
     ? numeric(split.ephemeral_5m_input_tokens) + numeric(split.ephemeral_1h_input_tokens)
     : numeric(fields.cache_creation_input_tokens)
@@ -122,7 +124,7 @@ function createEvents(
   const messageId = message.id ?? fallbackId
   const id = requestId
     ? `${messageId}:${requestId}`
-    : `${messageId}:${sessionId}:${timestamp}`
+    : `${messageId}:${sessionId}`
   const events: TokenEvent[] = []
 
   if (normalized.usage.total > 0) {
@@ -135,6 +137,7 @@ function createEvents(
       cacheWrite1h: normalized.cacheWrite1h,
       cacheWriteSplit: normalized.cacheWriteSplit,
       speed: usage.speed,
+      requestId,
       dedupeKey: message.id,
       sessionId,
       isSidechain,
@@ -152,7 +155,8 @@ function createEvents(
       model: iteration.model,
       cacheWrite1h: advisor.cacheWrite1h,
       cacheWriteSplit: advisor.cacheWriteSplit,
-      dedupeKey: `${message.id}:advisor:${index}`,
+      requestId,
+      dedupeKey: message.id ? `${message.id}:advisor:${index}` : undefined,
       sessionId,
       isSidechain,
     })
@@ -192,46 +196,55 @@ async function readClaudeFile(path: string): Promise<TokenEvent[]> {
   return events
 }
 
-function preferClaudeEvent(
-  events: Map<string, TokenEvent>,
-  routes: Map<string, { id: string; isSidechain: boolean }>,
-  event: TokenEvent,
-): void {
-  if (!event.dedupeKey || !event.sessionId) {
-    preferDuplicate(events, event)
-    return
+function reconcileClaude(events: Map<string, TokenEvent>): TokenEvent[] {
+  const named = new Map<string, TokenEvent[]>()
+  const key = (e: TokenEvent) => JSON.stringify([e.sessionId, e.dedupeKey])
+  for (const event of events.values()) {
+    if (!event.requestId || !event.dedupeKey) continue
+    const group = key(event)
+    named.set(group, [...(named.get(group) ?? []), event])
   }
-  const routeKey = `${event.dedupeKey}:${event.sessionId}`
-  const route = routes.get(routeKey)
-  const canonicalId = event.isSidechain ? route?.id : route?.isSidechain ? route.id : undefined
-  const id = canonicalId ?? event.id
-  preferDuplicate(events, { ...event, id })
-  if (!route || canonicalId) {
-    routes.set(routeKey, { id, isSidechain: route?.isSidechain || Boolean(event.isSidechain) })
+  for (const event of [...events.values()]) {
+    if (event.requestId || !event.dedupeKey) continue
+    const matches = named.get(key(event))
+    if (matches?.length === 1) {
+      events.delete(event.id)
+      preferDuplicate(events, { ...event, id: matches[0]!.id })
+    }
   }
+  return [...events.values()]
 }
 
-export async function collectClaudeUsage(options: CollectorOptions = {}): Promise<AgentUsage> {
+export async function collectClaudeUsage(options: CollectorOptions = {}, identities?: Set<string>): Promise<AgentUsage> {
   const now = options.now ?? new Date()
   const homeDir = options.homeDir ?? homedir()
   const env = options.env ?? process.env
   const configured = splitConfiguredPaths(env.STANDUP_CLAUDE_DIRS)
-  const profiles = configured.length > 0 ? configured : await discoverProfiles(homeDir)
+  const profiles = configured.length > 0 ? configured : env.CLAUDE_CONFIG_DIR ? [env.CLAUDE_CONFIG_DIR] : await discoverProfiles(homeDir)
   const events = new Map<string, TokenEvent>()
-  const routes = new Map<string, { id: string; isSidechain: boolean }>()
+  let sources = 0
+
   const warnings: string[] = []
 
-  await mapConcurrent(profiles, 4, async (profile) => {
-    const recent = await findRecentFiles(join(profile, "projects"), now.getTime() - 30 * DAY_MS, ".jsonl")
+  await mapConcurrent(await uniquePaths(profiles), 4, async (profile) => {
+    const recent = await findLogs(join(profile, "projects"))
+    if (recent.readable) sources++
+    else warnings.push(`Claude Code: missing or unreadable projects in ${profile}`)
     warnings.push(...recent.warnings)
     await mapConcurrent(recent.files, 6, async (path) => {
       try {
-        for (const event of await readClaudeFile(path)) preferClaudeEvent(events, routes, event)
+        for (const event of await readClaudeFile(path)) preferDuplicate(events, event)
       } catch (error) {
         warnings.push(`Claude Code: ${(error as Error).message}`)
       }
     })
   })
 
-  return summarizeAgent("Claude Code", profiles.length, [...events.values()], now, warnings, options.pricing)
+  const canonical = reconcileClaude(events)
+  for (const e of canonical) {
+    if (e.timestamp < now.getTime() - 30 * 86400000 || e.timestamp > now.getTime() + 300000) continue
+    if (e.dedupeKey) identities?.add(e.dedupeKey)
+    if (e.requestId) identities?.add(e.requestId)
+  }
+  return summarizeAgent("Claude Code", sources, canonical, now, warnings, options.pricing)
 }

@@ -13,10 +13,14 @@ export interface TokenUsage {
   cacheRead: number
   cacheWrite: number
   total: number
+  pricedEvents?: number
+  unpricedModels?: string[]
   estimatedCostUSD: number
 }
 
 export interface PricingRate {
+  variants?: Record<string, number>
+  thresholds?: number[]
   input: number
   output: number
   cacheRead?: number
@@ -48,6 +52,7 @@ export interface TokenEvent {
   cacheWrite1h?: number
   cacheWriteSplit?: boolean
   speed?: "standard" | "fast" | "flex" | "ultrafast"
+  requestId?: string
   dedupeKey?: string
   sessionId?: string
   isSidechain?: boolean
@@ -101,6 +106,7 @@ export interface StandupData {
 }
 
 export interface CollectorOptions {
+  signal?: AbortSignal
   now?: Date
   homeDir?: string
   env?: Record<string, string | undefined>

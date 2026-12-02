@@ -1,9 +1,10 @@
 import { createReadStream } from "node:fs"
-import { readdir, stat } from "node:fs/promises"
+import { readdir, stat, realpath } from "node:fs/promises"
 import { delimiter } from "node:path"
 import { createInterface } from "node:readline"
 
 export interface RecentFiles {
+  readable: boolean
   files: string[]
   warnings: string[]
 }
@@ -15,13 +16,23 @@ export function splitConfiguredPaths(value: string | undefined): string[] {
     .filter(Boolean)
 }
 
-export async function findRecentFiles(root: string, sinceMs: number, suffix: string): Promise<RecentFiles> {
+export async function uniquePaths(paths: string[]): Promise<string[]> {
+  const canonical = await Promise.all(paths.map(path => realpath(path).catch(() => path)))
+  return [...new Set(canonical)]
+}
+
+export async function findLogs(root: string): Promise<RecentFiles> {
   const files: string[] = []
   const warnings: string[] = []
 
+  const seen = new Set<string>()
+  let readable = false
   async function walk(path: string): Promise<void> {
     let entries
     try {
+      const target = await realpath(path)
+      if (seen.has(target)) return
+      seen.add(target)
       entries = await readdir(path, { withFileTypes: true })
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -30,17 +41,19 @@ export async function findRecentFiles(root: string, sinceMs: number, suffix: str
       return
     }
 
+    readable = true
     for (const entry of entries) {
       const entryPath = `${path}/${entry.name}`
-      if (entry.isDirectory()) {
-        await walk(entryPath)
-        continue
-      }
-      if (!entry.isFile() || !entry.name.endsWith(suffix)) continue
-
       try {
-        const metadata = await stat(entryPath)
-        if (metadata.mtimeMs >= sinceMs) files.push(entryPath)
+        if (entry.isDirectory()) { await walk(entryPath); continue }
+        if (!entry.isSymbolicLink() && !entry.name.endsWith(".jsonl")) continue
+        const target = await realpath(entryPath)
+        const metadata = await stat(target)
+        if (metadata.isDirectory()) await walk(target)
+        else if (metadata.isFile() && entry.name.endsWith(".jsonl") && !seen.has(target)) {
+          seen.add(target)
+          files.push(target)
+        }
       } catch (error) {
         warnings.push(`Cannot inspect ${entryPath}: ${(error as Error).message}`)
       }
@@ -48,7 +61,7 @@ export async function findRecentFiles(root: string, sinceMs: number, suffix: str
   }
 
   await walk(root)
-  return { files, warnings }
+  return { files, warnings, readable }
 }
 
 export async function readLines(path: string, onLine: (line: string) => void): Promise<void> {

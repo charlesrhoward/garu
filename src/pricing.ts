@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { CollectorOptions, PricingRate, PricingTable, TokenEvent } from "./types"
@@ -29,8 +30,15 @@ function normalizeRates(raw: Record<string, LiteLlmEntry>, fetchedAt: string): P
   const aliases: Record<string, string> = {}
 
   for (const [model, entry] of Object.entries(raw)) {
-    if (typeof entry.input_cost_per_token !== "number" || typeof entry.output_cost_per_token !== "number") continue
+    if (!entry || typeof entry.input_cost_per_token !== "number" || typeof entry.output_cost_per_token !== "number") continue
+    const variants = Object.fromEntries(Object.entries(entry).filter(([key, value]) =>
+      /(?:per_token|input_token_cost).*_(?:priority|flex|ultrafast|tokens)$/.test(key) && typeof value === "number")) as Record<string, number>
+    const thresholds = [...new Set(Object.keys(variants).flatMap(k => {
+      const match = /_above_(\d+)(k?)_tokens/.exec(k)
+      return match ? [Number(match[1]) * (match[2] ? 1000 : 1)] : []
+    }))].sort((a,b) => a-b)
     rates[model] = {
+      variants, thresholds,
       input: entry.input_cost_per_token,
       output: entry.output_cost_per_token,
       cacheRead: entry.cache_read_input_token_cost,
@@ -55,7 +63,7 @@ function normalizeRates(raw: Record<string, LiteLlmEntry>, fetchedAt: string): P
 async function readCache(path: string): Promise<PricingTable | null> {
   try {
     const cache = JSON.parse(await readFile(path, "utf8")) as PricingTable
-    if (!cache.fetchedAt || !cache.rates || !cache.aliases) return null
+    if (!cache.fetchedAt || !cache.rates || !Object.keys(cache.rates).length || !cache.aliases) return null
     return cache
   } catch {
     return null
@@ -71,22 +79,30 @@ export async function loadPricing(options: CollectorOptions = {}): Promise<{
   const env = options.env ?? process.env
   const cachePath = env.STANDUP_PRICING_CACHE ?? join(homeDir, ".cache", "standup", "pricing.json")
   const cached = await readCache(cachePath)
-  const fresh = cached && now.getTime() - Date.parse(cached.fetchedAt) < CACHE_TTL_MS
+  const age = cached ? now.getTime() - Date.parse(cached.fetchedAt) : NaN
+  const fresh = age >= 0 && age < CACHE_TTL_MS
   if (fresh || env.STANDUP_PRICING_OFFLINE === "1") {
-    return { pricing: cached, warnings: cached ? [] : ["Pricing: no cached model prices available"] }
+    return { pricing: cached, warnings: cached ? age < 0 ? ["Pricing: cached prices have a future timestamp (offline)"] : [] : ["Pricing: no cached model prices available"] }
   }
 
   try {
     const response = await fetch(env.STANDUP_PRICING_URL ?? PRICING_URL, {
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(options.signal ? [options.signal] : [])]),
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const raw = await response.json() as Record<string, LiteLlmEntry>
     const pricing = normalizeRates(raw, now.toISOString())
-    await mkdir(dirname(cachePath), { recursive: true })
-    const temporary = `${cachePath}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify(pricing))
-    await rename(temporary, cachePath)
+    if (!Object.keys(pricing.rates).length) throw new Error("no usable model prices")
+    const temporary = `${cachePath}.${randomUUID()}.tmp`
+    try {
+      await mkdir(dirname(cachePath), { recursive: true })
+      await writeFile(temporary, JSON.stringify(pricing))
+      await rename(temporary, cachePath)
+    } catch (error) {
+      return { pricing, warnings: [`Pricing: could not save cache: ${(error as Error).message}`] }
+    } finally {
+      await rm(temporary, { force: true }).catch(() => {})
+    }
     return { pricing, warnings: [] }
   } catch (error) {
     return {
@@ -125,13 +141,8 @@ function findRate(table: PricingTable, model: string): PricingRate | null {
   } : rate
 }
 
-function tieredCost(tokens: number, base: number, above: number | undefined): number {
-  if (above === undefined || tokens <= 200_000) return tokens * base
-  return 200_000 * base + (tokens - 200_000) * above
-}
-
 export function estimateEventCost(event: TokenEvent, pricing: PricingTable | undefined): number | null {
-  if (event.recordedCostUSD !== undefined && event.recordedCostUSD > 0) return event.recordedCostUSD
+  if (typeof event.recordedCostUSD === "number" && event.recordedCostUSD >= 0) return event.recordedCostUSD
   if (!pricing || !event.model || event.usage.total === 0) return null
   const rate = findRate(pricing, event.model)
   if (!rate) return null
@@ -143,33 +154,24 @@ export function estimateEventCost(event: TokenEvent, pricing: PricingTable | und
   const cacheReadRate = rate.cacheRead ?? rate.input
   const cacheWriteRate = rate.cacheWrite ?? rate.input
   const cacheWrite1hRate = rate.cacheWrite1h ?? cacheWriteRate
-  const bareModel = event.model.split("/").pop() ?? event.model
-  const wholeRequest = /^(claude|gemini|grok)/.test(bareModel)
-  const contextTokens = usage.input + usage.cacheRead + usage.cacheWrite
-  const hasLongRates = rate.longInput !== undefined || rate.longOutput !== undefined ||
-    rate.longCacheRead !== undefined || rate.longCacheWrite !== undefined
-  let cost: number
-
-  if (wholeRequest && hasLongRates && contextTokens > 200_000) {
-    cost = usage.input * (rate.longInput ?? rate.input) +
-      output * (rate.longOutput ?? rate.output) +
-      usage.cacheRead * (rate.longCacheRead ?? cacheReadRate) +
-      cacheWrite5m * (rate.longCacheWrite ?? cacheWriteRate) +
-      cacheWrite1h * (rate.longCacheWrite1h ?? rate.longCacheWrite ?? cacheWrite1hRate)
-  } else {
-    cost = tieredCost(usage.input, rate.input, rate.longInput) +
-      tieredCost(output, rate.output, rate.longOutput) +
-      tieredCost(usage.cacheRead, cacheReadRate, rate.longCacheRead) +
-      tieredCost(cacheWrite5m, cacheWriteRate, rate.longCacheWrite) +
-      tieredCost(cacheWrite1h, cacheWrite1hRate, rate.longCacheWrite1h ?? rate.longCacheWrite)
+  const context = usage.input + usage.cacheRead + usage.cacheWrite
+  if (context + output !== usage.total) return null
+  if (event.speed && !["standard", "fast", "flex", "ultrafast"].includes(event.speed)) return null
+  const tier = event.speed === "fast" ? "priority" : event.speed
+  const multiplier = event.speed === "fast" ? rate.fastMultiplier : event.speed === "flex" ? rate.flexMultiplier : event.speed === "ultrafast" ? rate.ultrafastMultiplier : 1
+  const threshold = (rate.thresholds?.length ? rate.thresholds : [200000]).filter(n => context > n).at(-1)
+  const suffix = threshold ? `_above_${threshold % 1000 === 0 ? threshold / 1000 + "k" : threshold}_tokens` : ""
+  const price = (field: string, base: number, legacy?: number) => {
+    const variants = rate.variants ?? {}
+    const standard = (suffix ? variants[field + suffix] ?? (threshold === 200000 ? legacy : undefined) : undefined) ?? base
+    if (!tier || tier === "standard") return standard
+    const explicit = variants[field + "_" + tier]
+    return (suffix ? variants[field + suffix + "_" + tier] : explicit) ??
+      explicit ?? standard * (multiplier ?? 1)
   }
-
-  const multiplier = event.speed === "fast"
-    ? rate.fastMultiplier ?? 1
-    : event.speed === "flex"
-      ? rate.flexMultiplier ?? 1
-      : event.speed === "ultrafast"
-        ? rate.ultrafastMultiplier ?? 1
-        : 1
-  return cost * multiplier
+  return usage.input * price("input_cost_per_token", rate.input, rate.longInput) +
+    output * price("output_cost_per_token", rate.output, rate.longOutput) +
+    usage.cacheRead * price("cache_read_input_token_cost", cacheReadRate, rate.longCacheRead) +
+    cacheWrite5m * price("cache_creation_input_token_cost", cacheWriteRate, rate.longCacheWrite) +
+    cacheWrite1h * price("cache_creation_input_token_cost_above_1hr", cacheWrite1hRate, rate.longCacheWrite1h ?? rate.longCacheWrite)
 }

@@ -65,6 +65,7 @@ function activityBar(value: number, maximum: number, width: number): string {
 }
 
 export async function runDashboard(): Promise<void> {
+  const controller = new AbortController()
   const renderer = await createCliRenderer({
     exitOnCtrlC: true,
     backgroundColor: colors.background,
@@ -133,7 +134,7 @@ export async function runDashboard(): Promise<void> {
   const outputCard = createCard("Output tokens")
   const costCard = createCard("Estimated cost")
 
-  const content = box({ flexGrow: 1, minHeight: 14, flexDirection: "row", gap: 1 })
+  const content = box({ flexGrow: 1, minHeight: 0, flexBasis: 0, overflow: "hidden", flexDirection: "row", gap: 1 })
   main.add(content)
 
   const repositoryPanel = box({
@@ -163,7 +164,7 @@ export async function runDashboard(): Promise<void> {
   content.add(repositoryPanel)
 
   const agentPanel = box({
-    flexGrow: 1,
+    flexGrow: 1, minWidth: 0, flexBasis: 0, overflow: "hidden",
     paddingX: 1,
     flexDirection: "column",
     backgroundColor: colors.panel,
@@ -187,13 +188,13 @@ export async function runDashboard(): Promise<void> {
   content.add(agentPanel)
 
   const footer = box({
-    height: 1,
+    height: 1, flexShrink: 0,
     paddingX: 1,
     flexDirection: "row",
     justifyContent: "space-between",
     backgroundColor: colors.panel,
   })
-  footer.add(text("tab / ← →  period    r  refresh · auto 5m    q  quit", colors.muted))
+  footer.add(text("tab  period · r  refresh · q  quit", colors.muted))
   const statusText = text("loading local activity…", colors.faint)
   footer.add(statusText)
   const loading = createLoadingState(renderer, statusText, colors)
@@ -223,9 +224,9 @@ export async function runDashboard(): Promise<void> {
     prsCard.value.fg = colors.accent
     tokensCard.value.content = usageText(usage)
     outputCard.value.content = formatTokens(usage.output)
-    costCard.value.content = data.tokens.pricingSource
-      ? `${formatCurrency(usage.estimatedCostUSD)}${data.tokens.unpricedModels.length > 0 ? "+" : ""}`
-      : "—"
+    const costText = (u: TokenUsage) => u.unpricedModels?.length && !u.pricedEvents ? "—" :
+      formatCurrency(u.estimatedCostUSD) + (u.unpricedModels?.length ? "+" : "")
+    costCard.value.content = costText(usage)
     for (const card of [prsCard, tokensCard, outputCard, costCard]) {
       card.hint.content = period.label.toLowerCase()
     }
@@ -246,37 +247,38 @@ export async function runDashboard(): Promise<void> {
       row.activity.content = repository ? activityBar(repository.mergedPrs, maximumMerged, 10) : ""
       row.name.fg = index === 0 ? colors.text : colors.muted
       if (index === 0 && repositories.length === 0) {
-        row.name.content = "No merged pull requests in this window."
+        row.name.content = shipping ? "No merged PRs" : "GitHub unavailable"
         row.name.fg = colors.faint
       }
     })
 
-    const compact = renderer.terminalWidth < 100
-    agentHeader.content = compact ? "AGENT           TOTAL    OUTPUT     COST" : "AGENT           TOTAL    OUTPUT     COST  CACHED"
-    divider.content = "─".repeat(compact ? 39 : 50)
-    const costText = (cost: number, unpricedModels: string[]) => {
-      if (!data.tokens.pricingSource || (cost === 0 && unpricedModels.length > 0)) return "—"
-      return `${formatCurrency(cost)}${unpricedModels.length > 0 ? "+" : ""}`
-    }
-    data.tokens.agents.forEach((agent, index) => {
-      const line = agentLines[index]
-      if (!line) return
-      const agentUsage = agent[period.key]
-      const offline = agent.sources === 0 && agentUsage.total === 0
-      line.content = offline
-        ? `${padEnd(agent.agent, 12)}  no local source`
-        : compact
-          ? `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 7)}  ${padStart(formatTokens(agentUsage.output), 7)}  ${padStart(costText(agentUsage.estimatedCostUSD, agent.unpricedModels), 7)}`
-          : `${padEnd(agent.agent, 12)}  ${padStart(usageText(agentUsage), 8)}  ${padStart(formatTokens(agentUsage.output), 8)}  ${padStart(costText(agentUsage.estimatedCostUSD, agent.unpricedModels), 8)}  ${padStart(`${cachedShare(agentUsage)}%`, 6)}`
-      line.fg = offline ? colors.faint : colors.text
+    const panelWidth = Math.floor((renderer.terminalWidth - 2) * .48) - 5
+    const rows = [...data.tokens.agents.map(a => ({name:a.agent, usage:a[period.key], offline:!a.sources && !a[period.key].total})),
+      {name:"Total",usage,offline:false}]
+    const columns = [
+      ["AGENT", ...rows.map(r => r.name)],
+      ["TOTAL", ...rows.map(r => usageText(r.usage))],
+      ["OUTPUT", ...rows.map(r => formatTokens(r.usage.output))],
+      ["COST", ...rows.map(r => costText(r.usage))],
+      ["CACHED", ...rows.map(r => `${cachedShare(r.usage)}%`)],
+    ]
+    const widths = columns.map(c => Math.max(...c.map(s => s.length)))
+    const fits = (indices: number[]) => indices.reduce((sum,i) => sum + widths[i]!, indices.length-1) <= panelWidth
+    const visible = [[0,1,2,3,4],[0,1,2,3],[0,1,3],[0,1]].find(fits) ?? [0]
+    const rowText = (row: number) => visible.map(i => i === 0 ? padEnd(columns[i]![row]!, widths[i]!) :
+      padStart(columns[i]![row]!,widths[i]!)).join(" ")
+    agentHeader.content = rowText(0)
+    divider.content = "─".repeat(Math.max(0,panelWidth))
+    data.tokens.agents.forEach((agent,index) => {
+      const line = agentLines[index]!
+      line.content = rows[index]!.offline ? `${agent.agent}  no local source` : rowText(index+1)
+      line.fg = rows[index]!.offline ? colors.faint : colors.text
     })
-    agentTotal.content = compact
-      ? `${padEnd("Total", 12)}  ${padStart(usageText(usage), 7)}  ${padStart(formatTokens(usage.output), 7)}  ${padStart(costText(usage.estimatedCostUSD, data.tokens.unpricedModels), 7)}`
-      : `${padEnd("Total", 12)}  ${padStart(usageText(usage), 8)}  ${padStart(formatTokens(usage.output), 8)}  ${padStart(costText(usage.estimatedCostUSD, data.tokens.unpricedModels), 8)}  ${padStart(`${cachedShare(usage)}%`, 6)}`
+    agentTotal.content = rowText(rows.length)
     cacheText.content = `${formatTokens(usage.cacheRead + usage.cacheWrite)} cached · included in total`
     const sources = data.tokens.agents.reduce((total, agent) => total + agent.sources, 0)
-    const pricingNote = data.tokens.pricingSource ? `${data.tokens.pricingSource} estimate` : "pricing unavailable"
-    const unpricedNote = data.tokens.unpricedModels.length > 0 ? ` · ${data.tokens.unpricedModels.length} unpriced` : ""
+    const pricingNote = data.tokens.pricingSource ? `${data.tokens.pricingSource} estimate` : "recorded costs"
+    const unpricedNote = (usage.unpricedModels?.length ?? 0) > 0 ? ` · ${(usage.unpricedModels?.length ?? 0)} unpriced` : ""
     sourceText.content = `${sources} sources · ${pricingNote}${unpricedNote}`
     statusText.content = data.warnings.length > 0
       ? `${data.warnings.length} warning${data.warnings.length === 1 ? "" : "s"} · --json for details`
@@ -298,7 +300,7 @@ export async function runDashboard(): Promise<void> {
     summary.visible = !initialLoad
     content.visible = !initialLoad
     try {
-      const data = await collectStandupData()
+      const data = await collectStandupData({signal: controller.signal})
       if (!disposed) update(data)
     } catch (error) {
       if (!disposed) {
@@ -317,15 +319,17 @@ export async function runDashboard(): Promise<void> {
   const refreshSchedule = createRefreshSchedule(refresh, AUTO_REFRESH_MS)
   const dispose = () => {
     disposed = true
+    controller.abort()
     refreshSchedule.dispose()
   }
+  renderer.on("resize", () => { if (currentData) update(currentData) })
   renderer.on("destroy", dispose)
 
   renderer.keyInput.on("keypress", (key) => {
     if (key.name === "q") {
       dispose()
       renderer.destroy()
-      return
+      process.exit(0)
     }
     if (key.name === "r") {
       void refreshSchedule.run()
