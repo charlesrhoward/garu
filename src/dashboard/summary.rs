@@ -97,10 +97,12 @@ fn draw_card(frame: &mut Frame, area: Rect, index: usize, value: &str, framed: b
     } else {
         area
     };
-    frame.render_widget(
-        Line::styled(LABELS[index], Style::default().fg(MUTED)),
-        inner,
-    );
+    let label = if LABELS[index].len() <= usize::from(inner.width) {
+        LABELS[index]
+    } else {
+        SHORT_LABELS[index]
+    };
+    frame.render_widget(Line::styled(label, Style::default().fg(MUTED)), inner);
     let number = Rect::new(inner.x, inner.y + 1, inner.width, 3);
     if let Some(lines) = large_value(value, inner.width) {
         frame.render_widget(
