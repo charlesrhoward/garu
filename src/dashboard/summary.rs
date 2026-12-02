@@ -25,24 +25,39 @@ fn card_currency(usd: f64) -> String {
     format!("${}{unit}", number.trim_end_matches(".0"))
 }
 
-fn values(data: Option<&GaruData>, period: Period) -> [String; 4] {
-    let Some(data) = data else {
+fn token_card(count: u64) -> String {
+    match count {
+        1 => "1 token".into(),
+        0..=999 => format!("{count} tokens"),
+        _ => format_tokens(count),
+    }
+}
+
+fn values(app: &App) -> [String; 4] {
+    let Some(data) = &app.data else {
         return std::array::from_fn(|_| "—".to_owned());
     };
-    let usage = data.tokens.usage(period);
+    let usage = data.tokens.usage(app.period);
+    let prs = app
+        .last_confirmed_github
+        .as_ref()
+        .map(|github| {
+            let count = github.window(app.period).merged_prs;
+            let unit = if count == 1 { "PR" } else { "PRs" };
+            let stale = if app.stale_prs() { " (stale)" } else { "" };
+            format!("{} {unit}{stale}", format_integer(count))
+        })
+        .unwrap_or_else(|| "—".into());
     [
-        data.github
-            .as_ref()
-            .map(|g| format_integer(g.window(period).merged_prs))
-            .unwrap_or_else(|| "—".into()),
-        format_tokens(usage.total),
-        format_tokens(usage.output),
+        prs,
+        token_card(usage.total),
+        token_card(usage.output),
         cost_text(usage, card_currency),
     ]
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, compact: bool) {
-    let values = values(app.data.as_ref(), app.period);
+    let values = values(app);
     let columns = if area.width >= 76 { 4 } else { 2 };
     let rows = 4 / columns;
     if area.width >= 36 && area.height >= 4 * rows {
@@ -73,6 +88,14 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, compact: bool) {
     } else {
         4
     };
+    // A clipped suffix can turn millions of tokens into a single-digit reading.
+    if values
+        .iter()
+        .any(|value| value.width() > area.width as usize / cols)
+    {
+        frame.render_widget(Line::styled("Widen pane", Style::default().fg(MUTED)), area);
+        return;
+    }
     for (row, group) in values.chunks(cols).enumerate() {
         if row as u16 >= area.height {
             break;
@@ -126,17 +149,25 @@ fn draw_card(frame: &mut Frame, area: Rect, index: usize, value: &str, compact: 
     let number = Rect::new(inner.x, top + 1 + gap, inner.width, 3);
     let digits_and_unit = value.trim_start_matches('$');
     let prefix = &value[..value.len() - digits_and_unit.len()];
-    let digits = digits_and_unit.trim_end_matches(['k', 'm', 'b', 't', '+']);
-    let suffix = &digits_and_unit[digits.len()..];
+    let digits = digits_and_unit.trim_end_matches(|c: char| !(c.is_ascii_digit() || c == '—'));
+    let suffix = digits_and_unit[digits.len()..].trim_start();
     let unit_style = Style::default().fg(MUTED);
-    let lines = large_digits(digits);
+    let mut lines = large_digits(digits);
+    if digits.contains(',') && lines[0].width() + suffix.len() > usize::from(number.width) {
+        lines = large_digits(&digits.replace(',', ""));
+    }
     let ink_width = lines[0].width() + prefix.len() + suffix.len();
     if ink_width > usize::from(number.width) {
         let line = Line::from(vec![
             Span::styled(prefix, unit_style),
             Span::styled(digits, value_style(index)),
-            Span::styled(suffix, unit_style),
+            Span::styled(&digits_and_unit[digits.len()..], unit_style),
         ]);
+        let line = if line.width() > usize::from(number.width) {
+            Line::styled("Widen pane", unit_style)
+        } else {
+            line
+        };
         frame.render_widget(line, Rect::new(number.x, number.y + 2, number.width, 1));
         return;
     }
@@ -225,7 +256,8 @@ mod tests {
     fn amounts_use_the_same_digits_and_keep_small_units_on_the_baseline() {
         let mut terminal = Terminal::new(TestBackend::new(22, 7)).unwrap();
         for (value, digits, prefix, suffix) in [
-            ("127", "127", "", ""),
+            ("127 PRs", "127", "", "PRs"),
+            ("0 tokens", "0", "", "tokens"),
             ("5.3b", "5.3", "", "b"),
             ("16.7m", "16.7", "", "m"),
             ("$2.7k+", "2.7", "$", "k+"),

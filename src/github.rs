@@ -14,6 +14,68 @@ use crate::types::{CollectorOptions, DAY_MS, GitHubMetrics, RepositoryShipping, 
 
 const SEARCH_QUERY: &str = "query($q: String!, $cursor: String) {\n  search(type: ISSUE, query: $q, first: 100, after: $cursor) {\n    issueCount\n    pageInfo { hasNextPage endCursor }\n    nodes {\n      __typename\n      ... on PullRequest {\n        number\n        mergedAt\n        repository { nameWithOwner }\n      }\n    }\n  }\n}";
 
+// Count each rolling window independently of the 1,000 searchable detail rows.
+const TOTALS_QUERY: &str = "query($day: String!, $week: String!, $month: String!) {
+  viewer { login }
+  day: search(type: ISSUE, query: $day, first: 1) { issueCount }
+  week: search(type: ISSUE, query: $week, first: 1) { issueCount }
+  month: search(type: ISSUE, query: $month, first: 1) { issueCount }
+}";
+
+#[derive(Deserialize)]
+struct TotalsResponse {
+    data: TotalsData,
+}
+#[derive(Deserialize)]
+struct TotalsData {
+    viewer: Viewer,
+    day: SearchCount,
+    week: SearchCount,
+    month: SearchCount,
+}
+#[derive(Deserialize)]
+struct Viewer {
+    login: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchCount {
+    issue_count: u64,
+}
+
+fn merge_range(now: DateTime<Utc>, days: i64) -> String {
+    let timestamp = |time: DateTime<Utc>| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    format!(
+        "{}..{}",
+        timestamp(now - chrono::Duration::days(days)),
+        timestamp(now)
+    )
+}
+
+fn fetch_totals(
+    now: DateTime<Utc>,
+    deadline: Instant,
+    commands: &GitHubCommands,
+) -> Result<TotalsData> {
+    let mut args = vec![
+        "api".into(),
+        "graphql".into(),
+        "-f".into(),
+        format!("query={TOTALS_QUERY}"),
+    ];
+    for (alias, days) in [("day", 1), ("week", 7), ("month", 30)] {
+        args.extend([
+            "-f".into(),
+            format!(
+                "{alias}=is:pr is:merged author:@me merged:{}",
+                merge_range(now, days)
+            ),
+        ]);
+    }
+    let response: TotalsResponse = serde_json::from_str(&run_github(&args, deadline, commands)?)?;
+    Ok(response.data)
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GitHubPullRequest {
@@ -143,7 +205,7 @@ fn run_github(args: &[String], deadline: Instant, commands: &GitHubCommands) -> 
 
 fn fetch_rest(
     account: &str,
-    since: DateTime<Utc>,
+    range: &str,
     deadline: Instant,
     commands: &GitHubCommands,
 ) -> Result<SearchResult> {
@@ -154,7 +216,7 @@ fn fetch_rest(
             "--author".into(),
             account.into(),
             "--merged-at".into(),
-            format!(">={}", since.to_rfc3339()),
+            range.to_owned(),
             "--sort".into(),
             "updated".into(),
             "--order".into(),
@@ -180,14 +242,11 @@ fn fetch_rest(
 
 fn fetch_graphql(
     account: &str,
-    since: DateTime<Utc>,
+    range: &str,
     deadline: Instant,
     commands: &GitHubCommands,
 ) -> Result<SearchResult> {
-    let query = format!(
-        "is:pr is:merged author:{account} merged:>={} sort:updated-desc",
-        since.to_rfc3339()
-    );
+    let query = format!("is:pr is:merged author:{account} merged:{range} sort:updated-desc");
     let mut pull_requests = vec![];
     let mut seen = HashSet::new();
     let mut cursor: Option<String> = None;
@@ -260,8 +319,8 @@ fn summarize_window(
         let Ok(merged_at) = DateTime::parse_from_rfc3339(&pull_request.closed_at) else {
             continue;
         };
-        let merged_at = merged_at.timestamp_millis();
-        if merged_at < since_ms || merged_at > now_ms + 5 * 60 * 1000 {
+        let merged_at = merged_at.timestamp() * 1000;
+        if merged_at < since_ms || merged_at > now_ms {
             continue;
         }
         merged_prs += 1;
@@ -287,42 +346,53 @@ fn summarize_window(
 }
 
 pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
-    let now = options.now;
+    // GitHub indexes merge timestamps to the second. Use the same bounds for local summaries.
+    let now = DateTime::from_timestamp(options.now.timestamp(), 0).unwrap();
     let now_ms = now.timestamp_millis();
-    let since = now - chrono::Duration::milliseconds(30 * DAY_MS);
+    let range = merge_range(now, 30);
     let deadline = Instant::now() + Duration::from_secs(15);
-    let account = run_github(
-        &[
-            "api".into(),
-            "graphql".into(),
-            "-f".into(),
-            "query={ viewer { login } }".into(),
-            "--jq".into(),
-            ".data.viewer.login".into(),
-        ],
-        deadline,
-        &options.github_commands,
-    )
-    .or_else(|_| {
-        run_github(
+    let commands = &options.github_commands;
+    let totals = fetch_totals(now, deadline, commands).ok();
+    let account = match &totals {
+        Some(data) => data.viewer.login.clone(),
+        None => run_github(
             &["api".into(), "user".into(), "--jq".into(), ".login".into()],
             deadline,
-            &options.github_commands,
-        )
-    })?
-    .trim()
-    .to_owned();
-    let result =
-        fetch_graphql(&account, since, deadline, &options.github_commands).or_else(|err| {
-            fetch_rest(&account, since, deadline, &options.github_commands)
-                .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
-        })?;
+            commands,
+        )?
+        .trim()
+        .to_owned(),
+    };
+    let details = fetch_graphql(&account, &range, deadline, commands).or_else(|err| {
+        fetch_rest(&account, &range, deadline, commands)
+            .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
+    });
+    let result = match details {
+        Ok(details) => details,
+        Err(_) if totals.is_some() => SearchResult {
+            pull_requests: Vec::new(),
+            truncated: true,
+            source: "graphql",
+        },
+        Err(error) => return Err(error),
+    };
+    let [mut day, mut week, mut month] = [1, 7, 30]
+        .map(|days| summarize_window(&result.pull_requests, now_ms - days * DAY_MS, now_ms));
+    let totals_exact = totals.is_some() || !result.truncated;
+    let mut truncated = result.truncated;
+    if let Some(totals) = totals {
+        truncated |= month.merged_prs != totals.month.issue_count;
+        day.merged_prs = totals.day.issue_count;
+        week.merged_prs = totals.week.issue_count;
+        month.merged_prs = totals.month.issue_count;
+    }
     Ok(GitHubMetrics {
         account,
-        last24_hours: summarize_window(&result.pull_requests, now_ms - DAY_MS, now_ms),
-        last7_days: summarize_window(&result.pull_requests, now_ms - 7 * DAY_MS, now_ms),
-        last30_days: summarize_window(&result.pull_requests, now_ms - 30 * DAY_MS, now_ms),
-        truncated: result.truncated,
+        last24_hours: day,
+        last7_days: week,
+        last30_days: month,
+        totals_exact,
+        truncated,
         source: result.source.to_string(),
     })
 }
