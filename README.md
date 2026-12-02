@@ -18,11 +18,20 @@ When upgrading from 0.1.0, update scripts and shell aliases to call `garu` and u
 
 ```sh
 garu            # Open the interactive dashboard
+garu --compact  # Open just the four metric cards
 garu --json     # Print a report for scripts or pipelines
 garu --help     # List controls and data source overrides
 ```
 
 Press `1`, `2`, or `3` to switch time windows, `r` to refresh, and `q` to quit. The dashboard refreshes every five minutes.
+
+Press `c` to hide or show the tables. Small windows automatically show just the metrics and restore the tables when enlarged. The cards use large digits where space allows and switch to text in a short pane.
+
+For a floating window inside tmux, run:
+
+```sh
+tmux display-popup -E -w 64 -h 16 'garu --compact'
+```
 
 Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. The JSON report marks partial GitHub results with `truncated` and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
 

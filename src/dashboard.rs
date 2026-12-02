@@ -1,3 +1,5 @@
+mod summary;
+
 use std::{
     io,
     sync::mpsc,
@@ -54,6 +56,7 @@ impl Drop for TerminalGuard {
 
 struct App {
     period: Period,
+    compact: bool,
     data: Option<GaruData>,
     busy: bool,
     error: Option<String>,
@@ -61,9 +64,10 @@ struct App {
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(compact: bool) -> Self {
         Self {
             period: Period::default(),
+            compact,
             data: None,
             busy: true,
             error: None,
@@ -72,7 +76,7 @@ impl App {
     }
 }
 
-pub fn run_dashboard() -> Result<()> {
+pub fn run_dashboard(compact: bool) -> Result<()> {
     let options = CollectorOptions::default();
     let _guard = TerminalGuard(options.github_commands.clone());
     execute!(io::stdout(), EnterAlternateScreen)?;
@@ -83,7 +87,7 @@ pub fn run_dashboard() -> Result<()> {
 
     let (sender, receiver) = mpsc::channel();
     spawn_refresh(&sender, &options);
-    let mut app = App::new();
+    let mut app = App::new(compact);
     let mut next_refresh = Instant::now() + AUTO_REFRESH;
 
     loop {
@@ -140,6 +144,12 @@ fn handle_key(
             ..
         } => return false,
         KeyEvent {
+            code: KeyCode::Char('c'),
+            ..
+        } if full_fits(crossterm::terminal::size().unwrap_or_default()) => {
+            app.compact = !app.compact
+        }
+        KeyEvent {
             code: KeyCode::Char('r'),
             ..
         } => {
@@ -183,6 +193,16 @@ fn spawn_refresh(sender: &mpsc::Sender<Result<GaruData>>, options: &CollectorOpt
 }
 
 fn render(frame: &mut Frame, app: &App) {
+    let area = frame.area();
+    frame.render_widget(
+        Block::default().style(Style::default().bg(BACKGROUND)),
+        area,
+    );
+    let fits = full_fits((area.width, area.height));
+    if app.compact || !fits {
+        render_compact(frame, area, app, fits);
+        return;
+    }
     let outer = frame.area().inner(Margin {
         horizontal: 1,
         vertical: 1,
@@ -190,28 +210,22 @@ fn render(frame: &mut Frame, app: &App) {
     let [header, periods, summary, content, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Length(1),
-        Constraint::Length(5),
+        Constraint::Length(6),
         Constraint::Min(8),
         Constraint::Length(1),
     ])
     .spacing(1)
     .areas(outer);
-    frame.render_widget(
-        Block::default().style(Style::default().bg(BACKGROUND)),
-        frame.area(),
-    );
     render_header(frame, header, app.data.as_ref());
     render_periods(frame, periods, app.period);
 
+    summary::render(frame, summary, app);
     let initial_loading = app.busy && app.data.is_none();
     if initial_loading {
-        render_placeholder_cards(frame, summary);
         render_loading(frame, content, app.started.elapsed().as_millis());
     } else if let Some(data) = &app.data {
-        render_summary(frame, summary, data, app.period);
         render_content(frame, content, data, app.period);
     } else {
-        render_placeholder_cards(frame, summary);
         let message = app.error.as_deref().unwrap_or("No data available");
         frame.render_widget(
             Paragraph::new(message)
@@ -221,6 +235,49 @@ fn render(frame: &mut Frame, app: &App) {
         );
     }
     render_footer(frame, footer, app);
+}
+
+fn full_fits((width, height): (u16, u16)) -> bool {
+    width >= 78 && height >= 24
+}
+
+fn render_compact(frame: &mut Frame, area: Rect, app: &App, fits: bool) {
+    // Reserve chrome only when the four metrics have space of their own.
+    let header = u16::from(area.height >= 5);
+    let footer = u16::from(area.height >= 6);
+    let [title, cards, controls] = Layout::vertical([
+        Constraint::Length(header),
+        Constraint::Fill(1),
+        Constraint::Length(footer),
+    ])
+    .areas(area);
+    let status = if app.busy {
+        " · syncing"
+    } else if app.error.is_some() {
+        " · refresh failed"
+    } else if app.data.as_ref().is_some_and(|d| !d.warnings.is_empty()) {
+        " · warning"
+    } else {
+        ""
+    };
+    frame.render_widget(
+        Line::from(vec![
+            Span::styled(
+                "garu  ",
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(app.period.label(), Style::default().fg(ACCENT)),
+            Span::styled(status, Style::default().fg(MUTED)),
+        ]),
+        title,
+    );
+    summary::render(frame, cards, app);
+    let keys = if fits {
+        "c expand · tab period · r refresh · q quit"
+    } else {
+        "tab period · r refresh · q quit"
+    };
+    frame.render_widget(Line::styled(keys, Style::default().fg(MUTED)), controls);
 }
 
 fn render_header(frame: &mut Frame, area: Rect, data: Option<&GaruData>) {
@@ -290,74 +347,6 @@ fn render_periods(frame: &mut Frame, area: Rect, selected: Period) {
         Style::default().fg(FAINT),
     ));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-fn render_placeholder_cards(frame: &mut Frame, area: Rect) {
-    for (index, label) in [
-        "PRs merged",
-        "Total tokens",
-        "Output tokens",
-        "Estimated cost",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        render_card(frame, card_areas(area)[index], label, "—", "");
-    }
-}
-
-fn render_summary(frame: &mut Frame, area: Rect, data: &GaruData, period: Period) {
-    let usage = data.tokens.usage(period);
-    let prs = data
-        .github
-        .as_ref()
-        .map(|github| format_integer(github.window(period).merged_prs))
-        .unwrap_or_else(|| "—".to_string());
-    let cost = cost_text(usage);
-    let values = [
-        prs,
-        format_tokens(usage.total),
-        format_tokens(usage.output),
-        cost,
-    ];
-    let areas = card_areas(area);
-    for (index, label) in [
-        "PRs merged",
-        "Total tokens",
-        "Output tokens",
-        "Estimated cost",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        render_card(frame, areas[index], label, &values[index], period.label());
-    }
-}
-
-fn card_areas(area: Rect) -> [Rect; 4] {
-    Layout::horizontal([Constraint::Ratio(1, 4); 4])
-        .spacing(1)
-        .areas(area)
-}
-
-fn render_card(frame: &mut Frame, area: Rect, label: &str, value: &str, hint: &str) {
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER))
-        .style(Style::default().bg(PANEL))
-        .padding(Padding::horizontal(1));
-    let text = Paragraph::new(vec![
-        Line::from(Span::styled(label.to_string(), Style::default().fg(MUTED))),
-        Line::from(Span::styled(
-            value.to_string(),
-            Style::default()
-                .fg(if label == "PRs merged" { ACCENT } else { TEXT })
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(hint.to_string(), Style::default().fg(FAINT))),
-    ])
-    .block(block);
-    frame.render_widget(text, area);
 }
 
 fn render_content(frame: &mut Frame, area: Rect, data: &GaruData, period: Period) {
@@ -623,7 +612,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     ])
     .split(area);
     frame.render_widget(
-        Paragraph::new("tab  period · r  refresh · q  quit")
+        Paragraph::new("c compact · tab period · r refresh · q quit")
             .style(Style::default().fg(MUTED).bg(PANEL)),
         columns[0],
     );
@@ -642,7 +631,7 @@ mod tests {
     fn windows_key_release_does_not_switch_the_period_again() {
         let (sender, _) = mpsc::channel();
         for code in [KeyCode::Tab, KeyCode::Right, KeyCode::Left] {
-            let mut app = App::new();
+            let mut app = App::new(false);
             let expected = if code == KeyCode::Left {
                 app.period.previous()
             } else {
