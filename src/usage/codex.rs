@@ -322,7 +322,7 @@ fn read_codex_file(path: &Path, since_ms: i64) -> Result<(Vec<TokenEvent>, usize
 }
 
 pub fn collect_codex_usage(options: &CollectorOptions) -> Result<AgentUsage> {
-    let configured = split_configured_paths(std::env::var("STANDUP_CODEX_DIRS").ok());
+    let configured = split_configured_paths(std::env::var("GARU_CODEX_DIRS").ok());
     let explicit = !configured.is_empty() || std::env::var_os("CODEX_HOME").is_some();
     let profiles = if configured.is_empty() {
         vec![

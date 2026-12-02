@@ -366,7 +366,7 @@ pub fn collect_claude_usage(
     options: &CollectorOptions,
     identities: &mut std::collections::HashSet<String>,
 ) -> Result<AgentUsage> {
-    let configured = split_configured_paths(std::env::var("STANDUP_CLAUDE_DIRS").ok());
+    let configured = split_configured_paths(std::env::var("GARU_CLAUDE_DIRS").ok());
     let profiles = if configured.is_empty() {
         std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(|p| vec![PathBuf::from(p)])

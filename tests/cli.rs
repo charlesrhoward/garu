@@ -3,7 +3,7 @@
 #[test]
 fn offline_cli_contract() {
     let status = std::process::Command::new("python3")
-        .args(["tests/regressions.py", env!("CARGO_BIN_EXE_standup")])
+        .args(["tests/regressions.py", env!("CARGO_BIN_EXE_garu")])
         .status()
         .expect("python3 is required for CLI fixtures");
     assert!(status.success());

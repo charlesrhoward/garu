@@ -40,9 +40,9 @@ def main():
     args = parser.parse_args()
     installer = (HERE / "install.sh.in").read_text()
     for target in TARGETS:
-        binary = (args.target_dir / target / "release" / "standup").read_bytes()
+        binary = (args.target_dir / target / "release" / "garu").read_bytes()
         digest = hashlib.sha256(binary).hexdigest()
-        upload(f"bin/{digest}/standup-{target}", binary)
+        upload(f"bin/{digest}/garu-{target}", binary)
         installer = installer.replace(f"@{target}@", digest)
 
     script = installer.encode()

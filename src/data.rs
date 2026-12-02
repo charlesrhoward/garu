@@ -4,11 +4,11 @@ use anyhow::Result;
 
 use crate::{
     github::collect_github,
-    types::{CollectorOptions, DAY_MS, StandupData},
+    types::{CollectorOptions, DAY_MS, GaruData},
     usage::collect_token_usage,
 };
 
-pub fn collect_standup_data(options: &CollectorOptions) -> Result<StandupData> {
+pub fn collect_garu_data(options: &CollectorOptions) -> Result<GaruData> {
     let now = options.now;
     let (github_result, tokens) = thread::scope(|scope| {
         let github = scope.spawn(|| collect_github(options));
@@ -35,7 +35,7 @@ pub fn collect_standup_data(options: &CollectorOptions) -> Result<StandupData> {
             None
         }
     };
-    Ok(StandupData {
+    Ok(GaruData {
         generated_at: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         window_start: (now - chrono::Duration::milliseconds(30 * DAY_MS))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),

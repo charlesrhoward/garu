@@ -10,19 +10,19 @@ mod usage;
 use std::io::Write;
 
 use anyhow::Result;
-use data::collect_standup_data;
+use data::collect_garu_data;
 use types::CollectorOptions;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = concat!(
-    "standup ",
+    "garu ",
     env!("CARGO_PKG_VERSION"),
-    "\n\nShipping and coding-agent usage in your terminal.\n\nUSAGE\n  standup              Open the terminal dashboard\n  standup --json       Print metrics as JSON\n  standup --help       Show this help\n  standup --version    Show the version\n\nDASHBOARD KEYS\n  Tab / left / right   Switch between 24 hours, 7 days, and 30 days\n  1 / 2 / 3            Select a time period directly\n  r                    Refresh metrics immediately\n  q / Ctrl+C           Quit\n\n  Metrics refresh automatically every 5 minutes without hiding the dashboard.\n\nDATA\n  Merged PRs authored by the active GitHub CLI account (@me).\n  Tokens from Claude Code, Codex, and OpenCode local logs. Cached tokens\n  are included. Repeated Claude messages and Codex snapshots are deduplicated.\n  Estimated USD costs use recorded costs when present and LiteLLM model prices\n  otherwise. JSON includes estimatedCostUSD and unpricedModels for every window.\n  Set STANDUP_PRICING_OFFLINE=1 to use only cached prices.\n\nLOCAL SOURCE OVERRIDES (platform path separator)\n  STANDUP_CLAUDE_DIRS   Claude profile directories; default: CLAUDE_CONFIG_DIR or ~/.claude*\n  STANDUP_CODEX_DIRS    Codex profile directories; default: CODEX_HOME or ~/.codex\n  STANDUP_OPENCODE_DBS  OpenCode database paths\n"
+    "\n\nShipping and coding-agent usage in your terminal.\n\nUSAGE\n  garu              Open the terminal dashboard\n  garu --json       Print metrics as JSON\n  garu --help       Show this help\n  garu --version    Show the version\n\nDASHBOARD KEYS\n  Tab / left / right   Switch between 24 hours, 7 days, and 30 days\n  1 / 2 / 3            Select a time period directly\n  r                    Refresh metrics immediately\n  q / Ctrl+C           Quit\n\n  Metrics refresh automatically every 5 minutes without hiding the dashboard.\n\nDATA\n  Merged PRs authored by the active GitHub CLI account (@me).\n  Tokens from Claude Code, Codex, and OpenCode local logs. Cached tokens\n  are included. Repeated Claude messages and Codex snapshots are deduplicated.\n  Estimated USD costs use recorded costs when present and LiteLLM model prices\n  otherwise. JSON includes estimatedCostUSD and unpricedModels for every window.\n  Set GARU_PRICING_OFFLINE=1 to use only cached prices.\n\nLOCAL SOURCE OVERRIDES (platform path separator)\n  GARU_CLAUDE_DIRS   Claude profile directories; default: CLAUDE_CONFIG_DIR or ~/.claude*\n  GARU_CODEX_DIRS    Codex profile directories; default: CODEX_HOME or ~/.codex\n  GARU_OPENCODE_DBS  OpenCode database paths\n"
 );
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("standup: {error}");
+        eprintln!("garu: {error}");
         std::process::exit(1);
     }
 }
@@ -46,7 +46,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--json") {
-        let data = collect_standup_data(&CollectorOptions::default())?;
+        let data = collect_garu_data(&CollectorOptions::default())?;
         serde_json::to_writer_pretty(std::io::stdout().lock(), &data)?;
         writeln!(std::io::stdout())?;
         return Ok(());

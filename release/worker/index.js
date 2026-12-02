@@ -6,7 +6,7 @@ export default {
 
     const key = new URL(request.url).pathname.slice(1);
     const installer = key === "install.sh";
-    if (!installer && !/^bin\/[a-f0-9]{64}\/standup-[a-z0-9_-]+$/.test(key)) {
+    if (!installer && !/^bin\/[a-f0-9]{64}\/[a-z][a-z0-9]*-(aarch64|x86_64)-(apple-darwin|unknown-linux-musl)$/.test(key)) {
       return new Response(null, { status: 404 });
     }
 

@@ -22,13 +22,13 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
-    data::collect_standup_data,
+    data::collect_garu_data,
     format::{
         cached_share, format_currency, format_integer, format_local_time, format_tokens, pad_end,
         pad_start,
     },
     loading::{COMPACT_FRAMES, LOOP_DURATION_MS, render_dither_frame},
-    types::{CollectorOptions, GitHubMetrics, Period, StandupData, TokenMetrics},
+    types::{CollectorOptions, GaruData, GitHubMetrics, Period, TokenMetrics},
 };
 
 const AUTO_REFRESH: Duration = Duration::from_secs(5 * 60);
@@ -54,7 +54,7 @@ impl Drop for TerminalGuard {
 
 struct App {
     period: Period,
-    data: Option<StandupData>,
+    data: Option<GaruData>,
     busy: bool,
     error: Option<String>,
     started: Instant,
@@ -123,7 +123,7 @@ pub fn run_dashboard() -> Result<()> {
 fn handle_key(
     key: KeyEvent,
     app: &mut App,
-    sender: &mpsc::Sender<Result<StandupData>>,
+    sender: &mpsc::Sender<Result<GaruData>>,
     options: &CollectorOptions,
 ) -> bool {
     if key.kind != event::KeyEventKind::Press {
@@ -173,12 +173,12 @@ fn handle_key(
     true
 }
 
-fn spawn_refresh(sender: &mpsc::Sender<Result<StandupData>>, options: &CollectorOptions) {
+fn spawn_refresh(sender: &mpsc::Sender<Result<GaruData>>, options: &CollectorOptions) {
     let sender = sender.clone();
     let mut options = options.clone();
     options.now = chrono::Utc::now();
     thread::spawn(move || {
-        let _ = sender.send(collect_standup_data(&options));
+        let _ = sender.send(collect_garu_data(&options));
     });
 }
 
@@ -223,7 +223,7 @@ fn render(frame: &mut Frame, app: &App) {
     render_footer(frame, footer, app);
 }
 
-fn render_header(frame: &mut Frame, area: Rect, data: Option<&StandupData>) {
+fn render_header(frame: &mut Frame, area: Rect, data: Option<&GaruData>) {
     let account = data
         .and_then(|data| {
             data.github.as_ref().map(|github| {
@@ -242,7 +242,7 @@ fn render_header(frame: &mut Frame, area: Rect, data: Option<&StandupData>) {
     .split(area);
     let branding = Paragraph::new(vec![
         Line::from(Span::styled(
-            "standup",
+            "garu",
             Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
@@ -306,7 +306,7 @@ fn render_placeholder_cards(frame: &mut Frame, area: Rect) {
     }
 }
 
-fn render_summary(frame: &mut Frame, area: Rect, data: &StandupData, period: Period) {
+fn render_summary(frame: &mut Frame, area: Rect, data: &GaruData, period: Period) {
     let usage = data.tokens.usage(period);
     let prs = data
         .github
@@ -360,7 +360,7 @@ fn render_card(frame: &mut Frame, area: Rect, label: &str, value: &str, hint: &s
     frame.render_widget(text, area);
 }
 
-fn render_content(frame: &mut Frame, area: Rect, data: &StandupData, period: Period) {
+fn render_content(frame: &mut Frame, area: Rect, data: &GaruData, period: Period) {
     let [repositories, agents] =
         Layout::horizontal([Constraint::Percentage(52), Constraint::Min(30)])
             .spacing(1)

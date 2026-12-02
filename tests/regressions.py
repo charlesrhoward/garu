@@ -74,11 +74,11 @@ class CLI(unittest.TestCase):
         self.env = dict(
             os.environ,
             PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-            STANDUP_CLAUDE_DIRS=str(self.projects.parent),
-            STANDUP_CODEX_DIRS=str(self.sessions.parent),
-            STANDUP_OPENCODE_DBS=str(self.db),
-            STANDUP_PRICING_CACHE=str(self.cache),
-            STANDUP_PRICING_OFFLINE="1",
+            GARU_CLAUDE_DIRS=str(self.projects.parent),
+            GARU_CODEX_DIRS=str(self.sessions.parent),
+            GARU_OPENCODE_DBS=str(self.db),
+            GARU_PRICING_CACHE=str(self.cache),
+            GARU_PRICING_OFFLINE="1",
         )
         self.gh("exit 1")
 
@@ -247,8 +247,8 @@ class CLI(unittest.TestCase):
         (self.projects / "cycle").symlink_to(self.projects)
         os.utime(file, (10, 10))
         for key, provider, path in [
-            ("STANDUP_CODEX_DIRS", "CODEX_HOME", self.sessions.parent),
-            ("STANDUP_CLAUDE_DIRS", "CLAUDE_CONFIG_DIR", self.projects.parent),
+            ("GARU_CODEX_DIRS", "CODEX_HOME", self.sessions.parent),
+            ("GARU_CLAUDE_DIRS", "CLAUDE_CONFIG_DIR", self.projects.parent),
         ]:
             del self.env[key]
             self.env[provider] = str(path)
@@ -288,8 +288,8 @@ class CLI(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.env.update(
-            STANDUP_PRICING_URL=f"http://127.0.0.1:{server.server_port}/prices",
-            STANDUP_PRICING_OFFLINE="0",
+            GARU_PRICING_URL=f"http://127.0.0.1:{server.server_port}/prices",
+            GARU_PRICING_OFFLINE="0",
         )
 
     def test_prices(self):
@@ -401,11 +401,11 @@ class CLI(unittest.TestCase):
         feed = {"known": dict(input_cost_per_token=0.02, output_cost_per_token=0.02)}
         self.serve_prices(feed)
         self.log(self.projects, [claude(100)])
-        self.env["STANDUP_PRICING_CACHE"] = str(self.cache / "child")
+        self.env["GARU_PRICING_CACHE"] = str(self.cache / "child")
         report = self.report()
         self.assertAlmostEqual(report["tokens"]["last24Hours"]["estimatedCostUSD"], 2)
         self.assertIn("save", " ".join(report["warnings"]))
-        self.env["STANDUP_PRICING_CACHE"] = str(self.cache)
+        self.env["GARU_PRICING_CACHE"] = str(self.cache)
         original = json.loads(self.cache.read_text())
         original["fetchedAt"] = (NOW + dt.timedelta(days=7)).isoformat()
         self.cache.write_text(json.dumps(original))
@@ -500,7 +500,7 @@ class CLI(unittest.TestCase):
 
     def test_sources_missing_idle_and_explicit_precedence(self):
         self.env["CLAUDE_CONFIG_DIR"] = str(self.projects.parent)
-        self.env["STANDUP_CLAUDE_DIRS"] = str(self.root / "absent")
+        self.env["GARU_CLAUDE_DIRS"] = str(self.root / "absent")
         self.log(self.projects, [claude(100)])
         self.log(
             self.sessions,
@@ -517,7 +517,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(
             (report[1]["sources"], report[1]["last30Days"]["total"]), (1, 0)
         )
-        self.env["STANDUP_CLAUDE_DIRS"] = (
+        self.env["GARU_CLAUDE_DIRS"] = (
             " "
             + str(self.projects.parent)
             + " "
@@ -644,6 +644,7 @@ class CLI(unittest.TestCase):
                 time.sleep(0.05)
             self.assertGreaterEqual(screen.count("$9.00"), 3, screen)
             self.assertNotIn("No merged", screen)
+            self.assertRegex(screen, r"(?m)^\s*garu\s")
             self.assertIn("COST", screen)
             if width == 140 and not IS_BUN:
                 output = self.root / "frames"

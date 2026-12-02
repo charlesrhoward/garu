@@ -1,4 +1,4 @@
-name: Standup checks
+name: Garu checks
 on:
   pull_request:
   push:

@@ -144,9 +144,9 @@ fn read_cache(path: &PathBuf) -> Option<PricingTable> {
 }
 
 pub fn load_pricing(options: &CollectorOptions) -> PricingResult {
-    let cache_path = std::env::var_os("STANDUP_PRICING_CACHE")
+    let cache_path = std::env::var_os("GARU_PRICING_CACHE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| options.home_dir.join(".cache/standup/pricing.json"));
+        .unwrap_or_else(|| options.home_dir.join(".cache/garu/pricing.json"));
     let cached = read_cache(&cache_path);
     let fresh = cached.as_ref().is_some_and(|cache| {
         DateTime::parse_from_rfc3339(&cache.fetched_at)
@@ -156,7 +156,7 @@ pub fn load_pricing(options: &CollectorOptions) -> PricingResult {
             })
             .unwrap_or(false)
     });
-    if fresh || std::env::var("STANDUP_PRICING_OFFLINE").as_deref() == Ok("1") {
+    if fresh || std::env::var("GARU_PRICING_OFFLINE").as_deref() == Ok("1") {
         return PricingResult {
             warnings: if cached.as_ref().is_some_and(|c| {
                 DateTime::parse_from_rfc3339(&c.fetched_at).is_ok_and(|d| d > options.now)
@@ -171,7 +171,7 @@ pub fn load_pricing(options: &CollectorOptions) -> PricingResult {
         };
     }
 
-    let url = std::env::var("STANDUP_PRICING_URL").unwrap_or_else(|_| PRICING_URL.to_string());
+    let url = std::env::var("GARU_PRICING_URL").unwrap_or_else(|_| PRICING_URL.to_string());
     let mut warnings = vec![];
     let result = (|| -> anyhow::Result<PricingTable> {
         let raw = reqwest::blocking::Client::builder()

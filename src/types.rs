@@ -241,7 +241,7 @@ impl GitHubMetrics {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StandupData {
+pub struct GaruData {
     pub generated_at: String,
     pub window_start: String,
     pub github: Option<GitHubMetrics>,
