@@ -268,6 +268,13 @@ class CLI(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(result.stdout)
+        self.assertTrue(result.stderr.startswith(b"garu: Unknown option:"), result.stderr)
+
+    def test_cli_brand(self):
+        version = subprocess.check_output([*COMMAND, "--version"], text=True).strip()
+        help_text = subprocess.check_output([*COMMAND, "--help"], text=True)
+        self.assertEqual(help_text.splitlines()[0], f"garu {version}")
+        self.assertIn("garu --json", help_text)
 
     def serve_prices(self, feed):
         import http.server
@@ -735,6 +742,9 @@ with open(sys.argv[1],"w") as out:
         self.gh('echo $$ > "' + str(pidfile) + '"; exec sleep 60')
         tmux = self.terminal(COMMAND)
         self.until(pidfile.exists)
+        self.until(lambda: "garu   /   sync" in subprocess.check_output(
+            [*tmux, "capture-pane", "-p"], text=True
+        ))
         pid = int(pidfile.read_text())
         subprocess.run([*tmux, "send-keys", "q"], check=True)
         self.until(

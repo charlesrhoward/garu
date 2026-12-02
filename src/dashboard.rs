@@ -566,10 +566,7 @@ fn render_loading(frame: &mut Frame, area: Rect, elapsed_ms: u128) {
     let dot_count = (elapsed_ms / 320) % 4;
     let compact_frame = COMPACT_FRAMES[((elapsed_ms / 120) as usize) % COMPACT_FRAMES.len()];
     let mut lines = vec![
-        Line::from(Span::styled(
-            "S T A N D U P   /   S Y N C",
-            Style::default().fg(FAINT),
-        )),
+        Line::from(Span::styled("garu   /   sync", Style::default().fg(FAINT))),
         Line::raw(""),
     ];
     lines.extend(

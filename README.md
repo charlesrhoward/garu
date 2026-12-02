@@ -12,6 +12,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh
 
 The installer checks the binary's SHA-256 digest and places it in `~/.local/bin`. Add that directory to your `PATH` if needed. To choose a different directory, pass `GARU_INSTALL_DIR=/your/bin` to `sh`. The installer is also available at [the Vercel production URL](https://garu-install.vercel.app/install.sh).
 
+When upgrading from 0.1.0, update scripts and shell aliases to call `garu` and use the `GARU_` prefix for configuration variables. If you use offline pricing, copy your saved `pricing.json` to `~/.cache/garu/pricing.json` or set `GARU_PRICING_CACHE` to its path.
+
 ## Use
 
 ```sh
