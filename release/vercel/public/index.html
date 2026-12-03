@@ -32,7 +32,9 @@
         }
       </style></noscript
     >
+    <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
     <script src="/site.js" defer></script>
+    <script type="module" src="/demo.js"></script>
     <script src="/dither.js" defer></script>
   </head>
   <body>
@@ -59,7 +61,9 @@
             <div class="install-cta" id="install">
               <div class="command">
                 <span class="shell-prompt" aria-hidden="true">$</span>
-                <code id="command">curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh</code>
+                <code id="command"
+                  >curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh</code
+                >
                 <button
                   type="button"
                   class="copy"
@@ -102,85 +106,33 @@
             <div class="eyebrow"><i aria-hidden="true"></i> Interactive demo</div>
             <h2 id="demo-title">Inside the terminal<span>.</span></h2>
           </div>
-          <p class="demo-instruction">
-            Switch time windows to explore<br class="desktop" />
-            a sample Garu report.
-          </p>
+          <p class="demo-instruction">Explore the Garu terminal with sample data.</p>
         </div>
-        <div class="terminal">
+        <div id="terminal-demo">
           <div class="window">
-            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>garu — terminal</span
-            ><span class="sample">Sample data</span>
+            <span>garu <span class="sample">/ sample session</span></span>
+            <div class="periods" role="group" aria-label="Sample time window" hidden>
+              <button type="button" data-window="0" aria-pressed="true">24h</button>
+              <button type="button" data-window="1" aria-pressed="false">7d</button>
+              <button type="button" data-window="2" aria-pressed="false">30d</button>
+            </div>
           </div>
-          <div class="terminal-body">
-            <div class="toolbar">
-              <div class="prompt"><span>~ $</span> garu <i aria-hidden="true"></i></div>
-              <div class="periods" role="group" aria-label="Sample time window">
-                <button type="button" aria-pressed="false" data-window="day">24h</button
-                ><button type="button" aria-pressed="true" data-window="week">7d</button
-                ><button type="button" aria-pressed="false" data-window="month">30d</button>
-              </div>
-            </div>
-            <div class="metrics">
-              <div><span>PRs merged</span><strong id="prs">42</strong></div>
-              <div><span>Total tokens</span><strong id="tokens">8.4m</strong></div>
-              <div><span>Output tokens</span><strong id="output">1.2m</strong></div>
-              <div><span>Estimated cost</span><strong id="cost">$63</strong></div>
-            </div>
-            <div class="panels">
-              <section>
-                <h3>Shipping</h3>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Repository</th>
-                      <th>Merged</th>
-                    </tr>
-                  </thead>
-                  <tbody id="repos">
-                    <tr>
-                      <th>demo/atlas</th>
-                      <td><i style="--fill: 100%"></i><span>24</span></td>
-                    </tr>
-                    <tr>
-                      <th>demo/relay</th>
-                      <td><i style="--fill: 54%"></i><span>13</span></td>
-                    </tr>
-                    <tr>
-                      <th>demo/cli</th>
-                      <td><i style="--fill: 21%"></i><span>5</span></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </section>
-              <section>
-                <h3>Agent tokens</h3>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Agent</th>
-                      <th>Total</th>
-                    </tr>
-                  </thead>
-                  <tbody id="agents">
-                    <tr>
-                      <th>Claude Code</th>
-                      <td>4.6m</td>
-                    </tr>
-                    <tr>
-                      <th>Codex</th>
-                      <td>3.1m</td>
-                    </tr>
-                    <tr>
-                      <th>OpenCode</th>
-                      <td>700k</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </section>
-            </div>
-            <span class="sr" role="status" id="demo-status"></span>
+          <div class="demo-pane" role="region" aria-label="Garu terminal preview">
+            <picture class="demo-still">
+              <source media="(max-width: 680px)" srcset="/assets/demo-compact.png" />
+              <img
+                src="/assets/demo-full.png"
+                loading="lazy"
+                width="1008"
+                height="486"
+                alt="Garu’s 24-hour sample terminal shows 8 merged PRs, 1.4 million total tokens, 200 thousand output tokens, and an estimated cost of $5.34."
+              />
+            </picture>
+            <div class="demo-screen" inert aria-hidden="true"></div>
+            <button type="button" class="run-demo" hidden>Run garu again</button>
           </div>
+          <span class="sr" role="status" id="demo-status"></span>
+          <pre class="sr" id="demo-details"></pre>
         </div>
       </section>
       <section class="setup" aria-labelledby="install-title">
