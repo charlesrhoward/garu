@@ -264,7 +264,7 @@ class CLI(unittest.TestCase):
         )
         self.assertEqual(report[1]["sources"], 1)
 
-    def test_additional_local_sources(self):
+    def seed_additional_local_sources(self):
         def write(path, rows, document=None):
             path = self.root / path
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -319,6 +319,9 @@ class CLI(unittest.TestCase):
                 write(path, [], [dict(row, ts=MS // 1000), dict(row, ts=MS // 1000 * 1000), old_roo])
             else:
                 write(path, [], [row, row, dict(row, say="text")])
+
+    def test_additional_local_sources(self):
+        self.seed_additional_local_sources()
         tokens = self.report()["tokens"]
         agents = {a["agent"]: a for a in tokens["agents"]}
         def window(name, key="last24Hours"):
@@ -338,19 +341,21 @@ class CLI(unittest.TestCase):
         self.assertEqual(window("Gemini CLI", "last7Days")["total"], 34)
         self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20 + 19)
 
-        if shutil.which("tmux"):
-            mux = ["tmux", "-f", "/dev/null", "-S", str(self.root / "usage-socket")]
-            subprocess.run([*mux, "new-session", "-d", "-x", "120", "-y", "24",
-                            shlex.join(COMMAND)], env=self.env, check=True)
-            self.addCleanup(subprocess.run, [*mux, "kill-server"], capture_output=True)
-            def screen():
-                return subprocess.check_output([*mux, "capture-pane", "-p"], text=True, env=self.env)
-            self.until(lambda: "+10 in --json" in screen())
-            rendered = screen()
-            self.assertIn("GitHub Copilot CLI", rendered)
-            self.assertNotIn("Qwen Code", rendered)
-            self.assertIn("Total", rendered)
-            self.assertIn("cached · included in total", rendered)
+    @unittest.skipUnless(shutil.which("tmux"), "tmux not installed")
+    def test_short_pane_agent_table(self):
+        self.seed_additional_local_sources()
+        mux = ["tmux", "-f", "/dev/null", "-S", str(self.root / "usage-socket")]
+        subprocess.run([*mux, "new-session", "-d", "-x", "120", "-y", "24",
+                        shlex.join(COMMAND)], env=self.env, check=True)
+        self.addCleanup(subprocess.run, [*mux, "kill-server"], capture_output=True)
+        def screen():
+            return subprocess.check_output([*mux, "capture-pane", "-p"], text=True, env=self.env)
+        self.until(lambda: "+10 in --json" in screen())
+        rendered = screen()
+        self.assertIn("GitHub Copilot CLI", rendered)
+        self.assertNotIn("Qwen Code", rendered)
+        self.assertIn("Total", rendered)
+        self.assertIn("cached · included in total", rendered)
 
     def test_cline_cached_inputs(self):
         tasks = self.root / ".config/Code/User/globalStorage/saoudrizwan.claude-dev/tasks"
