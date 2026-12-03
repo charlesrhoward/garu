@@ -261,53 +261,75 @@ h2 span {
 .compat {
   border-block: 1px solid var(--line);
 }
-.integrations,
-.integrations ul,
-.integrations li {
-  display: flex;
-  align-items: center;
-}
 .integrations {
-  gap: clamp(24px, 6vw, 90px);
+  --harness-gap: clamp(26px, 3vw, 44px);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 22px;
   min-height: 77px;
-  padding-block: 20px;
+  padding-block: 16px;
 }
 .micro {
   color: #a4afa6;
 }
-.integrations .micro {
-  flex: none;
-}
 .integrations ul {
+  display: flex;
   flex-wrap: wrap;
-  gap: 10px clamp(16px, 2.6vw, 40px);
+  align-items: center;
+  gap: 12px var(--harness-gap);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .integrations li {
+  display: flex;
+  align-items: center;
   gap: 9px;
+  white-space: nowrap;
   font-size: 17px;
   font-weight: 580;
   letter-spacing: -0.04em;
   color: #cdd5cc;
 }
-.claude {
-  font:
-    30px/1 Georgia,
-    serif;
+.integrations li img {
+  object-fit: contain;
 }
-.codex {
-  border: 1.6px solid currentColor;
-  border-radius: 4px;
-  font-size: 14px;
-  padding: 1px 3px 3px;
+.integrations img[src$="/qwen-code.svg"] {
+  filter: brightness(0) invert(1);
 }
-.opencode {
-  border: 2px solid currentColor;
-  width: 16px;
-  height: 19px;
-  box-shadow: inset 4px -4px 0 #788078;
+.integrations ul[aria-hidden],
+.integrations .harness-toggle {
+  display: none;
+}
+@keyframes harness-scroll {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .integrations[data-loop] .harness-viewport {
+    overflow: hidden;
+    mask-image: linear-gradient(90deg, transparent, black 6%, black 94%, transparent);
+  }
+  .integrations[data-loop] .harness-track {
+    display: flex;
+    width: max-content;
+    animation: harness-scroll 54s linear infinite;
+  }
+  .integrations[data-loop] ul {
+    display: flex;
+    flex-wrap: nowrap;
+    padding-inline: calc(var(--harness-gap) / 2);
+  }
+  .integrations[data-paused] .harness-track {
+    animation-play-state: paused;
+  }
+  .integrations .harness-toggle:not([hidden]) {
+    display: grid;
+    position: static;
+    height: 33px;
+  }
 }
 .section {
   padding-block: clamp(50px, 6vw, 90px);
@@ -575,19 +597,17 @@ footer > a:last-child {
     background: linear-gradient(90deg, #101513e8, #101513bb 45%, #10151340 80%, transparent);
   }
   .integrations {
-    display: block;
-    padding-block: 17px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 10px;
+    padding-block: 14px;
   }
-  .integrations ul {
-    gap: 10px 20px;
-    margin-top: 10px;
+  .harness-viewport {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
   .integrations li {
+    gap: 7px;
     font-size: 15px;
-    gap: 6px;
-  }
-  .claude {
-    font-size: 25px;
   }
   .actions {
     gap: 19px;

@@ -92,20 +92,27 @@
       </section>
       <div class="compat">
         <div class="wrap integrations">
-          <span class="micro">Supported harnesses</span>
-          <ul>
-            <li><span class="claude" aria-hidden="true">✳</span>Claude Code</li>
-            <li><span class="codex" aria-hidden="true">›_</span>Codex</li>
-            <li><span class="opencode" aria-hidden="true"></span>OpenCode</li>
-            <li>Gemini CLI</li>
-            <li>GitHub Copilot CLI</li>
-            <li>OpenClaw</li>
-            <li>Pi</li>
-            <li>Qwen Code</li>
-            <li>Cline</li>
-            <li>Roo Code</li>
-            <li>Kilo Code</li>
-          </ul>
+          <span class="micro" id="harness-label">Supported harnesses</span>
+          <div class="harness-viewport">
+            <div class="harness-track">
+              <ul aria-labelledby="harness-label">
+                <li><img src="/assets/harnesses/claude-code.svg" alt="" width="23" height="23" />Claude Code</li>
+                <li><img src="/assets/harnesses/codex.svg" alt="" width="23" height="23" />Codex</li>
+                <li><img src="/assets/harnesses/opencode.svg" alt="" width="23" height="23" />OpenCode</li>
+                <li><img src="/assets/harnesses/gemini.svg" alt="" width="23" height="23" />Gemini CLI</li>
+                <li><img src="/assets/harnesses/copilot.svg" alt="" width="23" height="23" />GitHub Copilot CLI</li>
+                <li><img src="/assets/harnesses/openclaw.svg" alt="" width="23" height="23" />OpenClaw</li>
+                <li><img src="/assets/harnesses/pi.svg" alt="" width="23" height="23" />Pi</li>
+                <li><img src="/assets/harnesses/qwen-code.svg" alt="" width="23" height="23" />Qwen Code</li>
+                <li><img src="/assets/harnesses/cline.svg" alt="" width="23" height="23" />Cline</li>
+                <li><img src="/assets/harnesses/roo.svg" alt="" width="23" height="23" />Roo Code</li>
+                <li><img src="/assets/harnesses/kilo.svg" alt="" width="23" height="23" />Kilo Code</li>
+              </ul>
+            </div>
+          </div>
+          <button class="playback harness-toggle" type="button" aria-label="Pause harness scrolling" title="Pause harness scrolling" hidden>
+            <i aria-hidden="true"></i>
+          </button>
         </div>
       </div>
       <section class="wrap section" id="demo" aria-labelledby="demo-title">
