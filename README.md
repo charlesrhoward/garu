@@ -33,7 +33,9 @@ For a floating window inside tmux, run:
 tmux display-popup -E -w 64 -h 16 'garu --compact'
 ```
 
-Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. Garu reads your merged PR history and counts each PR once by its merge timestamp, regardless of who merged it. When GitHub returns incomplete history or only search results are available, the counts and repository breakdown are partial. The PR card shows the last confirmed count as `stale` when available, or the observed count as `partial`. Small token counts include the word `tokens`, and larger counts use `k`, `m`, `b`, or `t`. The JSON report marks incomplete repository details with `truncated`, identifies confirmed PR totals with `totalsExact`, and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
+Garu reads the merged PR history of your active GitHub CLI account and counts each PR once by its merge timestamp, regardless of who merged it. When GitHub returns incomplete history or only search results are available, the counts and repository breakdown are partial. The PR card shows the last confirmed count as `stale` when available, or the observed count as `partial`. A history scan can take up to two minutes on a busy account. Individual requests time out after 15 seconds and the REST fallback has a separate 15-second budget. JSON marks incomplete counts with `totalsExact: false` and incomplete repository details with `truncated: true`.
+
+Token usage comes from local agent logs and remains available when GitHub is offline. Small token counts include the word `tokens`, and larger counts use `k`, `m`, `b`, or `t`. The JSON report lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
 
 ## Build and test
 

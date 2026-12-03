@@ -549,7 +549,7 @@ class CLI(unittest.TestCase):
         return dict(id=f"PR_{number}", mergedAt=merged, updatedAt=merged,
                     repository={"nameWithOwner": repo})
 
-    def history_stub(self, nodes, *, more=False, search_counts=None):
+    def history_stub(self, nodes, *, more=False):
         # Match the production query and require the correct cursor on each page.
         pages = [nodes[i:i + 100] for i in range(0, len(nodes), 100)] or [[]]
         root = shlex.quote(str(self.root))
@@ -559,12 +559,6 @@ class CLI(unittest.TestCase):
             'for arg do case "$arg" in cursor=*) page=${arg#cursor=};; esac; done',
             'cat "page-${page:-0}"',
         ]
-        if search_counts:
-            day, week, month = search_counts
-            data = {"viewer": {"login": "me"}, "day": {"issueCount": day},
-                    "week": {"issueCount": week}, "month": {"issueCount": month}}
-            (self.root / "search-counts").write_text(json.dumps({"data": data}))
-            script.insert(1, 'case "$*" in *"issueCount"*) cat search-counts; exit;; esac')
         for index, batch in enumerate(pages):
             another = index + 1 < len(pages) or more
             page = dict(nodes=batch, pageInfo=dict(hasNextPage=another,
@@ -578,13 +572,20 @@ class CLI(unittest.TestCase):
             [0] * 59 + [3] * 184 + [15] * 1136)]
         nodes.extend([self.merged_pr(2001, 20, "me/one"),
                       self.merged_pr(2002, 28, "me/two")])
-        self.history_stub(nodes, search_counts=(59, 243, 1379))
+        self.history_stub(nodes)
         g = self.report()["github"]
         self.assertEqual([g[k]["mergedPrs"] for k in
             ("last24Hours", "last7Days", "last30Days")], [59, 243, 1381])
         self.assertEqual(g["last30Days"]["topRepositories"][0]["mergedPrs"], 1379)
         self.assertTrue(g["totalsExact"])
         self.assertFalse(g["truncated"])
+
+        # Re-run the same account with the history endpoint unavailable. The
+        # search index misses both additional records and caps accessible rows.
+        self.rest_stub(nodes[:-2])
+        partial = self.report()["github"]
+        self.assertFalse(partial["totalsExact"])
+        self.assertEqual(partial["last30Days"]["mergedPrs"], 1000)
 
     def test_incomplete_history_never_confirms_totals(self):
         self.history_stub([self.merged_pr(1)], more=True)
@@ -631,23 +632,32 @@ class CLI(unittest.TestCase):
             ("last24Hours", "last7Days", "last30Days")], [0, 1, 2])
         self.assertTrue(g["totalsExact"])
 
-    def test_rest_deduplication(self):
-        rows = [self.merged_pr(1), self.merged_pr(1), self.merged_pr(2, repo="me/b")]
-        (self.root / "rest").write_text(json.dumps(rows))
+    def rest_stub(self, rows, *, slow_history=False):
+        for i in range(0, len(rows) + 1, 100):
+            (self.root / f"rest-{1 + i // 100}").write_text(json.dumps(rows[i:i + 100]))
+        history = 'echo $$ > pid; exec sleep 60' if slow_history else 'exit 1'
         self.gh(
-            'case "$*" in *"api user"*) echo me;; *"search/issues"*".pull_request.merged_at"*) cat "'
-            + str(self.root / "rest") + '";; *) exit 1;; esac'
+            f'cd {shlex.quote(str(self.root))} || exit 1\n'
+            f'case "$*" in *"api graphql"*) {history};; *"api user"*) echo me;; '
+            '*"search/issues"*) for arg do case "$arg" in page=*) page=${arg#page=};; esac; done; '
+            'cat "rest-$page";; *) exit 1;; esac'
         )
+
+    def test_rest_deduplication_and_missing_merge_time(self):
+        rows = [self.merged_pr(1)] * 99 + [None, self.merged_pr(2, repo="me/b")]
+        self.rest_stub(rows)
         report = self.report()["github"]
         self.assertEqual((report["source"], report["last24Hours"]["mergedPrs"]), ("rest", 2))
         self.assertFalse(report["totalsExact"])
         self.assertTrue(report["truncated"])
 
-    def test_github_timeout_reaps_child(self):
-        self.gh('echo $$ > "' + str(self.root / "pid") + '"; exec sleep 60')
+    def test_github_timeout_reaps_child_and_allows_rest_fallback(self):
+        self.rest_stub([self.merged_pr(1)], slow_history=True)
         self.log(self.projects, [claude(100, costUSD=9)])
         report = self.report()
-        self.assertIsNone(report["github"])
+        self.assertEqual(report["github"]["source"], "rest")
+        self.assertFalse(report["github"]["totalsExact"])
+        self.assertEqual(report["github"]["last30Days"]["mergedPrs"], 1)
         self.assertTrue(report["warnings"])
         self.assertEqual(report["tokens"]["last24Hours"]["total"], 100)
         with self.assertRaises(ProcessLookupError):

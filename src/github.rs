@@ -253,10 +253,10 @@ fn collect_rest(
     );
     let mut records = HashMap::new();
     for page in 1..=10 {
-        let fields = r#"[.items[] | {
+        let fields = r#"[.items[] | if .pull_request.merged_at == null then null else {
             id: .node_id, mergedAt: .pull_request.merged_at, updatedAt: .updated_at,
             repository: {nameWithOwner: (.repository_url | split("/") | .[-2:] | join("/"))}
-        }]"#;
+        } end]"#;
         let args = [
             "api".into(),
             "--method".into(),
@@ -272,14 +272,14 @@ fn collect_rest(
             fields.into(),
         ];
         let result = run_github(&args, deadline, commands)
-            .and_then(|output| Ok(serde_json::from_str::<Vec<MergedPr>>(&output)?));
+            .and_then(|output| Ok(serde_json::from_str::<Vec<Option<MergedPr>>>(&output)?));
         let rows = match result {
             Ok(rows) => rows,
             Err(_) if page > 1 => break,
             Err(err) => return Err(err),
         };
         let last = rows.len() < 100;
-        for pr in rows {
+        for pr in rows.into_iter().flatten() {
             records.insert(pr.id.clone(), pr);
         }
         if last {
@@ -348,8 +348,12 @@ pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
     let now = DateTime::from_timestamp(options.now.timestamp(), 0).unwrap();
     let start = Instant::now();
     collect_history(now, start + HISTORY_TIMEOUT, &options.github_commands).or_else(|err| {
-        collect_rest(now, start + REQUEST_TIMEOUT, &options.github_commands)
-            .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
+        collect_rest(
+            now,
+            Instant::now() + REQUEST_TIMEOUT,
+            &options.github_commands,
+        )
+        .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
     })
 }
 
