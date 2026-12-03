@@ -57,21 +57,18 @@ async function copyCommand() {
   clearTimeout(clearFeedback);
   try {
     await navigator.clipboard.writeText(command.textContent.trim());
-    copyButton.setAttribute("data-copied", "");
     feedback.textContent = "Copied";
   } catch {
-    copyButton.removeAttribute("data-copied");
-    feedback.textContent = "Select the command to copy it.";
+    const range = document.createRange();
+    range.selectNodeContents(command);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    feedback.textContent = "Command selected. Copy it from your browser.";
   }
   clearFeedback = setTimeout(() => {
-    copyButton.removeAttribute("data-copied");
     feedback.textContent = "";
   }, 3000);
 }
-if ("CommandEvent" in window) {
-  command.addEventListener("command", (event) => {
-    if (event.command === "--copy") copyCommand();
-  });
-} else {
-  copyButton.addEventListener("click", copyCommand);
-}
+copyButton.addEventListener("click", copyCommand);
+copyButton.hidden = false;

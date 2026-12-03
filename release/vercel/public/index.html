@@ -42,7 +42,7 @@
         ><img src="/assets/garu.png" alt="" width="36" height="36" />garu</a
       >
       <nav aria-label="Main navigation">
-        <a href="#demo">Demo</a><a href="#install">Install</a
+        <a href="#demo">Demo</a
         ><a class="source-link" href="https://github.com/charlesrhoward/garu"
           >GitHub <span aria-hidden="true">↗</span></a
         >
@@ -56,8 +56,21 @@
           <h1 id="headline">See what<br />shipped<span>.</span></h1>
           <p>Your merged pull requests, coding agent tokens, and estimated cost. All in your terminal.</p>
           <div class="actions">
-            <a class="button" href="#install"><b aria-hidden="true">›_</b> Install Garu</a
-            ><a class="demo-link" href="#demo">Explore the demo <span aria-hidden="true">↓</span></a>
+            <div class="command" id="install">
+              <span class="shell-prompt" aria-hidden="true">$</span>
+              <code id="command">curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh</code>
+              <button
+                type="button"
+                class="copy"
+                aria-label="Copy install command"
+                aria-describedby="command"
+                hidden
+              >
+                <span>Copy</span>
+              </button>
+              <span class="feedback" role="status"></span>
+            </div>
+            <a class="demo-link" href="#demo">Explore the demo <span aria-hidden="true">↓</span></a>
           </div>
         </div>
         <button
@@ -167,29 +180,14 @@
           </div>
         </div>
       </section>
-      <section class="setup" id="install" aria-labelledby="install-title">
+      <section class="setup" aria-labelledby="install-title">
         <div class="wrap setup-grid">
           <div>
             <div class="eyebrow"><i aria-hidden="true"></i> Quick start</div>
             <h2 id="install-title">Run it locally<span>.</span></h2>
-            <p>
-              One command installs Garu on macOS or Linux.<br class="desktop" />
-              Supports ARM64 and x86-64.
-            </p>
+            <p>Garu runs on macOS and Linux, on ARM64 and x86-64.</p>
           </div>
           <div class="install-steps">
-            <div class="command">
-              <code id="command">curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh</code
-              ><button
-                type="button"
-                class="copy"
-                command="--copy"
-                commandfor="command"
-                aria-label="Copy install command"
-              >
-                <i aria-hidden="true"></i></button
-              ><span class="feedback" role="status"></span>
-            </div>
             <p>
               Run <code>garu</code> to open the dashboard. For PR counts, sign in with
               <code>gh auth login</code>. For scripts, use <code>garu --json</code>.

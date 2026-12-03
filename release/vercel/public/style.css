@@ -184,30 +184,11 @@ h2 span {
   max-width: 390px;
 }
 .actions {
-  display: flex;
-  align-items: center;
-  gap: 25px;
+  display: grid;
+  justify-items: start;
+  gap: 18px;
   margin-top: 28px;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 15px;
-  font-weight: 670;
-  background: var(--green);
-  color: #172211;
-  border-radius: 5px;
-  padding: 14px 22px;
-  transition:
-    background 0.16s,
-    transform 0.16s;
-}
-.button:hover {
-  background: #d4ff95;
-  transform: translateY(-2px);
-}
-.button b,
 .codex {
   font: 600 16px/1 var(--mono);
 }
@@ -518,61 +499,68 @@ thead th:last-child {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  border: 1px solid #485248;
-  background: var(--bg);
+  max-width: 100%;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--green);
   border-radius: 5px;
-  padding: 12px 12px 12px 18px;
+  background: var(--bg);
+  color: var(--green);
 }
 code {
   font-family: var(--mono);
 }
 .command code {
-  font-size: 13px;
-  line-height: 1.6;
-  flex: 1;
   min-width: 0;
+  font: 13px/1.6 var(--mono);
   overflow-wrap: anywhere;
-  color: var(--green);
+  user-select: all;
+}
+.shell-prompt {
+  font: 14px var(--mono);
+  color: var(--muted);
 }
 .copy {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border: 1px solid #465147;
-  border-radius: 4px;
-  background: #222b24;
-  color: var(--ink);
-  display: grid;
-  place-items: center;
-}
-.copy:hover {
-  border-color: var(--green);
-}
-.copy i {
-  position: relative;
-  border: 1.5px solid currentColor;
-  border-radius: 2px;
-  width: 12px;
-  height: 14px;
-  box-shadow:
-    -3px -3px 0 -1px #222b24,
-    -3px -3px 0 0 currentColor;
-}
-.copy[data-copied] i {
   border: 0;
-  box-shadow: none;
+  padding: 0;
+  background: none;
+  color: inherit;
 }
-.copy[data-copied] i::before {
-  content: "✓";
-  color: var(--green);
+.copy[hidden] {
+  display: none;
+}
+.copy::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+}
+.copy span {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 3px;
+  background: var(--green);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 650;
+}
+.copy:hover span {
+  background: #d4ff95;
+}
+.copy:focus-visible {
+  outline: 0;
+}
+.copy:focus-visible::after {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
 }
 .feedback {
   position: absolute;
   bottom: calc(100% + 4px);
   right: 0;
-  font: 11px var(--mono);
+  font: 12px var(--mono);
   color: var(--green);
+  background: var(--bg);
 }
 .install-steps > p {
   font-size: 14px;
