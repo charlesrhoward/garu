@@ -13,6 +13,7 @@
 :root {
   color-scheme: dark;
   --bg: #101513;
+  --mast-height: 80px;
   --ink: #f0f4ec;
   --green: #c4fa73;
   --muted: #acb7af;
@@ -79,7 +80,9 @@ footer {
   justify-content: space-between;
 }
 .mast {
-  height: 80px;
+  height: var(--mast-height);
+  position: relative;
+  z-index: 2;
   border-bottom: 1px solid var(--line);
 }
 .brand {
@@ -126,7 +129,7 @@ footer > a:last-child:hover,
 .hero {
   position: relative;
   display: grid;
-  grid-template-columns: 47% 53%;
+  isolation: isolate;
   align-items: center;
   min-height: clamp(435px, 40vw, 558px);
   padding-block: 50px 54px;
@@ -218,94 +221,40 @@ h2 span {
   margin-left: 6px;
   color: var(--green);
 }
-.merge-figure {
-  min-width: 0;
-  margin: 0;
-  background: linear-gradient(145deg, #19221b, #111713 65%);
-  border: 1px solid #455241;
-  border-radius: 8px;
-  box-shadow: 0 18px 60px #0003;
-  overflow: hidden;
+/* Fade the full-bleed artwork under the navigation and behind the copy. */
+.dither-field {
+  position: absolute;
+  inset: calc(-1 * var(--mast-height)) 0 0;
+  pointer-events: none;
+  background: var(--bg) url("/assets/dither.png") center / cover no-repeat;
+  image-rendering: pixelated;
+  mask-image: linear-gradient(to bottom, #0009, black 18%, black 80%, transparent);
 }
-.graph-head,
-.graph-summary,
-.graph-controls,
-.repo-label,
-.merge-total {
-  display: flex;
-  align-items: center;
-}
-.graph-head,
-.graph-summary {
-  justify-content: space-between;
-  padding: 16px clamp(12px, 1.8vw, 26px);
-}
-.graph-head {
-  border-bottom: 1px solid #364033;
-}
-.repo-label {
-  font: 14px var(--mono);
-  color: var(--muted);
-}
-.repo-label strong {
-  color: var(--ink);
-  font-weight: 400;
-}
-.repo-label i {
-  font: 24px/1 var(--mono);
-  color: var(--green);
-  margin-right: 9px;
-}
-.sample-tag {
-  font: 10px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--muted);
-}
-.graph-stage {
-  position: relative;
-  height: clamp(190px, 17vw, 255px);
-  background-color: #111814;
-}
-.graph-stage canvas,
-.graph-stage img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.graph-stage img {
+.dither-field::after {
+  content: "";
   position: absolute;
   inset: 0;
-  object-fit: fill;
+  background: linear-gradient(90deg, #101513ee 0%, #101513de 30%, #10151344 51%, transparent 67%);
 }
-.graph-summary {
-  border-top: 1px solid #364033;
-  gap: 10px;
+.dither-field canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  display: block;
 }
-.merge-total {
-  gap: 12px;
-}
-.merge-total strong {
-  font:
-    500 clamp(38px, 3.6vw, 54px) / 1 Geist,
-    sans-serif;
-  letter-spacing: -0.06em;
-  color: var(--green);
-  font-variant-numeric: tabular-nums;
-}
-.merge-total > span {
-  font: 11px/1.5 var(--mono);
-  color: var(--muted);
-}
-.graph-controls {
-  gap: 7px;
+.dither-field canvas[hidden] {
+  display: none;
 }
 .playback {
+  position: absolute;
+  right: max(18px, calc((100% - 1200px) / 2));
+  bottom: 12px;
+  z-index: 1;
   width: 33px;
   height: 38px;
   display: grid;
   place-items: center;
-  background: transparent;
+  background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 5px;
   color: var(--ink);
@@ -648,17 +597,9 @@ footer > a:last-child {
   .wrap {
     width: calc(100% - 48px);
   }
-  .hero {
-    grid-template-columns: 51% 49%;
-  }
+
   .hero-copy > p {
     max-width: 345px;
-  }
-  .graph-controls {
-    gap: 4px;
-  }
-  .graph-controls .periods button {
-    padding-inline: 6px;
   }
   .desktop {
     display: none;
@@ -677,8 +618,8 @@ footer > a:last-child {
   .wrap {
     width: calc(100% - 36px);
   }
-  .mast {
-    height: 65px;
+  :root {
+    --mast-height: 65px;
   }
   nav {
     gap: 18px;
@@ -694,7 +635,8 @@ footer > a:last-child {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    padding: 38px 0 14px;
+    justify-content: center;
+    padding: 42px 0 55px;
   }
   .hero h1 {
     font-size: clamp(64px, 16vw, 86px);
@@ -703,18 +645,8 @@ footer > a:last-child {
   .hero-copy > p {
     max-width: 390px;
   }
-  .merge-figure {
-    margin: 26px 0 10px;
-  }
-  .graph-head,
-  .graph-summary {
-    padding: 12px;
-  }
-  .graph-stage {
-    height: 177px;
-  }
-  .merge-total {
-    gap: 8px;
+  .dither-field::after {
+    background: linear-gradient(90deg, #101513e8, #101513bb 45%, #10151340 80%, transparent);
   }
   .integrations {
     display: block;
