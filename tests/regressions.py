@@ -296,11 +296,10 @@ class CLI(unittest.TestCase):
         write(".copilot/session-state/one/events.jsonl", [
             copilot, copilot, dict(copilot, type="session.shutdown"),
             dict(copilot, id="old", timestamp=(NOW - dt.timedelta(days=32)).isoformat())])
-        for task, extension in enumerate(["saoudrizwan.claude-dev", "rooveterinaryinc.roo-cline",
-                                          "kilocode.kilo-code"]):
+        for extension in ["saoudrizwan.claude-dev", "rooveterinaryinc.roo-cline", "kilocode.kilo-code"]:
             row = dict(type="say", say="api_req_started", ts=MS, modelInfo=dict(modelId="known"),
                        text=json.dumps(dict(tokensIn=12, tokensOut=5, cacheReads=3, cacheWrites=2, cost=0.5)))
-            path = f".config/Code/User/globalStorage/{extension}/tasks/{task}/ui_messages.json"
+            path = f".config/Code/User/globalStorage/{extension}/tasks/same-task/ui_messages.json"
             write(path, [], [row, row, dict(row, say="text")])
         tokens = self.report()["tokens"]
         agents = {a["agent"]: a for a in tokens["agents"]}
@@ -319,6 +318,20 @@ class CLI(unittest.TestCase):
         self.assertEqual(window("Qwen Code", "last30Days")["output"], 6)
         self.assertEqual(window("Gemini CLI", "last7Days")["total"], 34)
         self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20)
+
+        if shutil.which("tmux"):
+            mux = ["tmux", "-f", "/dev/null", "-S", str(self.root / "usage-socket")]
+            subprocess.run([*mux, "new-session", "-d", "-x", "120", "-y", "24",
+                            shlex.join(COMMAND)], env=self.env, check=True)
+            self.addCleanup(subprocess.run, [*mux, "kill-server"], capture_output=True)
+            def screen():
+                return subprocess.check_output([*mux, "capture-pane", "-p"], text=True, env=self.env)
+            self.until(lambda: "+10 in --json" in screen())
+            rendered = screen()
+            self.assertIn("GitHub Copilot CLI", rendered)
+            self.assertNotIn("Qwen Code", rendered)
+            self.assertIn("Total", rendered)
+            self.assertIn("cached · included in total", rendered)
 
     def test_unknown_option(self):
         result = subprocess.run(

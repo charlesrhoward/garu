@@ -86,6 +86,7 @@ fn sources(home: &Path) -> Vec<Source> {
         ),
     ];
     for (name, extension, gross_input) in [
+        // Cline normalizes SDK input into disjoint buckets before writing UI messages.
         ("Cline", "saoudrizwan.claude-dev", false),
         ("Roo Code", "rooveterinaryinc.roo-cline", true),
         ("Kilo Code", "kilocode.kilo-code", true),
@@ -320,7 +321,10 @@ pub fn collect(options: &CollectorOptions) -> Vec<AgentUsage> {
             count += usize::from(readable);
         }
         if count > 0 || !warnings.is_empty() {
-            seen.extend(events.keys().cloned());
+            // OpenClaw can mirror Pi turns. The other tools own independent ID namespaces.
+            if matches!(source.format, Format::Pi) {
+                seen.extend(events.keys().cloned());
+            }
             agents.push(summarize_agent(
                 source.name,
                 count,

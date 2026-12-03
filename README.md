@@ -53,7 +53,7 @@ Garu detects these sources on macOS and Linux. The rolling windows use the times
 | Qwen Code | `~/.qwen/projects/*/chats/*.jsonl` |
 | Cline, Roo Code, Kilo Code | Each editor extension's `tasks/*/ui_messages.json` in VS Code, Code - Insiders, VSCodium, or Cursor user global storage |
 
-Usage requires a timestamp and recorded token counts. Older Copilot sessions with only a shutdown summary contribute no tokens. The editor integrations read the installed extensions' task histories. Use `garu --json` for every detected harness when the terminal table is too short to show them all.
+Usage requires a timestamp and recorded token counts. Older Copilot sessions with only a shutdown summary contribute no tokens. The editor integrations read the installed extensions' task histories. [Current Cline records uncached input separately](https://github.com/cline/cline/blob/main/apps/vscode/src/sdk/message-translator.ts). Older Cline versions using an OpenAI-compatible provider can overstate cached input in [task records that lack a format marker](https://github.com/cline/cline/issues/11037). Use `garu --json` for every detected harness when the terminal table is too short to show them all.
 
 ## Build and test
 
