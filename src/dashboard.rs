@@ -485,8 +485,15 @@ fn cost_text(usage: &crate::types::TokenUsage, currency: fn(f64) -> String) -> S
 fn render_agents(frame: &mut Frame, area: Rect, tokens: &TokenMetrics, period: Period) {
     let usage = tokens.usage(period);
     let mut rows = vec![["AGENT", "TOTAL", "OUTPUT", "COST", "CACHED"].map(str::to_owned)];
-    for (name, u) in tokens
-        .agents
+    let mut visible_agents: Vec<_> = tokens.agents.iter().collect();
+    // Keep the aggregate visible in short panes. Full detail is always in JSON.
+    let capacity = usize::from(area.height.saturating_sub(7)).max(1);
+    let hidden = visible_agents.len().saturating_sub(capacity);
+    if hidden > 0 {
+        visible_agents.sort_by_key(|a| std::cmp::Reverse(a.usage(period).total));
+        visible_agents.truncate(capacity);
+    }
+    for (name, u) in visible_agents
         .iter()
         .map(|a| (&a.agent[..], a.usage(period)))
         .chain(std::iter::once(("Total", usage)))
@@ -533,8 +540,8 @@ fn render_agents(frame: &mut Frame, area: Rect, tokens: &TokenMetrics, period: P
                 Style::default().fg(BORDER),
             ));
             ACCENT
-        } else if tokens.agents[index - 1].sources == 0
-            && tokens.agents[index - 1].usage(period).total == 0
+        } else if visible_agents[index - 1].sources == 0
+            && visible_agents[index - 1].usage(period).total == 0
         {
             line = format!("{}  no local source", row[0]);
             FAINT
@@ -565,10 +572,12 @@ fn render_agents(frame: &mut Frame, area: Rect, tokens: &TokenMetrics, period: P
         format!("{sources} sources · {pricing_note}{unpriced_note}"),
         Style::default().fg(FAINT),
     )));
-    frame.render_widget(
-        Paragraph::new(lines).block(panel_block(" Agent tokens ")),
-        area,
-    );
+    let title = if hidden == 0 {
+        " Agent tokens ".to_owned()
+    } else {
+        format!(" Agent tokens · +{hidden} in --json ")
+    };
+    frame.render_widget(Paragraph::new(lines).block(panel_block(title)), area);
 }
 
 fn panel_block(title: impl Into<String>) -> Block<'static> {

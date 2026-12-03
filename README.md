@@ -1,6 +1,6 @@
 # Garu
 
-Garu is a terminal dashboard that shows your authored pull requests that were merged alongside your Claude Code, Codex, and OpenCode usage over the last 24 hours, 7 days, and 30 days. Run `garu` for the interactive dashboard or `garu --json` for a report.
+Garu is a terminal dashboard that shows your authored pull requests that were merged alongside your local coding-agent token usage over the last 24 hours, 7 days, and 30 days. Run `garu` for the interactive dashboard or `garu --json` for a report.
 
 ## Install
 
@@ -36,6 +36,28 @@ tmux display-popup -E -w 64 -h 16 'garu --compact'
 Garu reads the merged PR history of your active GitHub CLI account and counts each PR once by its merge timestamp, regardless of who merged it. When GitHub returns incomplete history or only search results are available, the counts and repository breakdown are partial. The PR card shows the last confirmed count as `stale` when available, or the observed count as `partial`. A history scan can take up to two minutes on a busy account. Individual requests time out after 15 seconds and the REST fallback has a separate 15-second budget. The Shipping panel shows the latest observed breakdown. JSON lists up to ten repositories per window in `topRepositories`. When collection is incomplete, JSON sets `totalsExact: false` and `truncated: true` and includes the reason in `warnings`.
 
 Token usage comes from local agent logs and remains available when GitHub is offline. Small token counts include the word `tokens`, and larger counts use `k`, `m`, `b`, or `t`. The JSON report lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
+
+### Supported usage sources
+
+Garu detects these sources on macOS and Linux. The rolling windows use the timestamp of each recorded request. Additional harnesses appear in the report when Garu finds their session logs.
+
+| Harness | Local records read |
+| --- | --- |
+| Claude Code | Claude profile project transcripts |
+| Codex | Codex session JSONL |
+| OpenCode | OpenCode SQLite messages |
+| Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json` and `.jsonl` |
+| GitHub Copilot CLI | Per-call `session.usage_record` events in `~/.copilot/session-state/*/events.jsonl` |
+| OpenClaw | `~/.openclaw/agents/*/sessions/*.jsonl` |
+| Pi | Session JSONL under `~/.pi/agent/sessions/` |
+| Qwen Code | `~/.qwen/projects/*/chats/*.jsonl` |
+| Cline, Roo Code, Kilo Code | Each editor extension's `tasks/*/ui_messages.json` in VS Code, Code - Insiders, VSCodium, or Cursor user global storage |
+
+Usage requires a timestamp and recorded token counts. Older Copilot sessions with only a shutdown summary contribute no tokens. Garu credits turns found in both Pi and OpenClaw to Pi. Use `garu --json` for every detected harness when the terminal table is too short to show them all.
+
+[Current Cline records uncached input separately](https://github.com/cline/cline/blob/main/apps/vscode/src/sdk/message-translator.ts). Classic Cline requests tagged with the `openai` or `litellm` provider include cache tokens in the prompt count. Garu subtracts them once. Older Cline histories missing request or provider metadata use the current convention and can [overstate cached input](https://github.com/cline/cline/issues/11037).
+
+Roo Code and Kilo Code use cache-inclusive input by default. [Older Roo versions](https://github.com/RooCodeInc/Roo-Code/pull/8954) recorded uncached Anthropic input in the same fields. Garu recognizes those rows when the cache count exceeds the reported input. Ambiguous older rows can undercount uncached input.
 
 ## Build and test
 
