@@ -56,19 +56,22 @@
           <h1 id="headline">See what<br />shipped<span>.</span></h1>
           <p>Your merged pull requests, coding agent tokens, and estimated cost. All in your terminal.</p>
           <div class="actions">
-            <div class="command" id="install">
-              <span class="shell-prompt" aria-hidden="true">$</span>
-              <code id="command">curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh</code>
-              <button
-                type="button"
-                class="copy"
-                aria-label="Copy install command"
-                aria-describedby="command"
-                hidden
-              >
-                <span>Copy</span>
-              </button>
-              <span class="feedback" role="status"></span>
+            <div class="install-cta" id="install">
+              <div class="command">
+                <span class="shell-prompt" aria-hidden="true">$</span>
+                <code id="command">curl --proto '=https' --tlsv1.2 -fsSL https://garu.sh/install.sh | sh</code>
+                <button
+                  type="button"
+                  class="copy"
+                  aria-label="Copy install command"
+                  aria-describedby="install-platforms command"
+                  hidden
+                >
+                  <span>Copy</span>
+                </button>
+                <span class="feedback" role="status"></span>
+              </div>
+              <p id="install-platforms">For macOS and Linux only (ARM64 or x86-64).</p>
             </div>
             <a class="demo-link" href="#demo">Explore the demo <span aria-hidden="true">↓</span></a>
           </div>
