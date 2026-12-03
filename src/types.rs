@@ -227,6 +227,8 @@ pub struct GitHubMetrics {
     pub last30_days: ShippingWindow,
     pub totals_exact: bool,
     pub truncated: bool,
+    #[serde(skip)]
+    pub partial_reason: Option<String>,
     pub source: String,
 }
 
