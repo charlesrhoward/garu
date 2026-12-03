@@ -53,7 +53,11 @@ Garu detects these sources on macOS and Linux. The rolling windows use the times
 | Qwen Code | `~/.qwen/projects/*/chats/*.jsonl` |
 | Cline, Roo Code, Kilo Code | Each editor extension's `tasks/*/ui_messages.json` in VS Code, Code - Insiders, VSCodium, or Cursor user global storage |
 
-Usage requires a timestamp and recorded token counts. Older Copilot sessions with only a shutdown summary contribute no tokens. The editor integrations read the installed extensions' task histories. [Current Cline records uncached input separately](https://github.com/cline/cline/blob/main/apps/vscode/src/sdk/message-translator.ts). Older Cline versions using an OpenAI-compatible provider can overstate cached input in [task records that lack a format marker](https://github.com/cline/cline/issues/11037). Use `garu --json` for every detected harness when the terminal table is too short to show them all.
+Usage requires a timestamp and recorded token counts. Older Copilot sessions with only a shutdown summary contribute no tokens. Garu credits turns found in both Pi and OpenClaw to Pi. Use `garu --json` for every detected harness when the terminal table is too short to show them all.
+
+[Current Cline records uncached input separately](https://github.com/cline/cline/blob/main/apps/vscode/src/sdk/message-translator.ts). Classic Cline requests tagged with the `openai` or `litellm` provider include cache tokens in the prompt count. Garu subtracts them once. Older Cline histories missing request or provider metadata use the current convention and can [overstate cached input](https://github.com/cline/cline/issues/11037).
+
+Roo Code and Kilo Code use cache-inclusive input by default. [Older Roo versions](https://github.com/RooCodeInc/Roo-Code/pull/8954) recorded uncached Anthropic input in the same fields. Garu recognizes those rows when the cache count exceeds the reported input. Ambiguous older rows can undercount uncached input.
 
 ## Build and test
 

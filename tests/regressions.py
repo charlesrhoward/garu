@@ -284,7 +284,7 @@ class CLI(unittest.TestCase):
                                usage=dict(input=7, cacheRead=3, cacheWrite=1, output=4,
                                           totalTokens=15, cost=dict(total=0.25))))
         write(".pi/agent/sessions/project/session.jsonl", [pi, pi, dict(pi, id="openclaw")])
-        write(".openclaw/agents/main/sessions/1.jsonl", [dict(pi, id="openclaw")])
+        write(".openclaw/agents/main/sessions/1.jsonl", [dict(pi, id="openclaw"), dict(pi, id="native")])
         qwen = dict(type="assistant", uuid="q1", timestamp=month, model="known",
                     usageMetadata=dict(promptTokenCount=11, candidatesTokenCount=9,
                                        thoughtsTokenCount=3, cachedContentTokenCount=5,
@@ -296,28 +296,47 @@ class CLI(unittest.TestCase):
         write(".copilot/session-state/one/events.jsonl", [
             copilot, copilot, dict(copilot, type="session.shutdown"),
             dict(copilot, id="old", timestamp=(NOW - dt.timedelta(days=32)).isoformat())])
+        def receipt(event_id, **accounting):
+            return dict(copilot, id=event_id, data=dict(usage=dict(copilot["data"]["usage"], accounting=accounting)))
+        write(".copilot/session-state/two/events.jsonl", [
+            receipt("p1", sourceSessionId="parent", sequence=1, usageId="usage-1"),
+            receipt("p2", sourceSessionId="child", sequence=1),
+            receipt("p3", usageId="usage-3"),
+        ])
+        write(".copilot/session-state/mirror/events.jsonl", [
+            receipt("relay-1", sourceSessionId="parent", sequence=1),
+            receipt("relay-3", usageId="usage-3"),
+        ])
         for extension in ["saoudrizwan.claude-dev", "rooveterinaryinc.roo-cline", "kilocode.kilo-code"]:
             row = dict(type="say", say="api_req_started", ts=MS, modelInfo=dict(modelId="known"),
                        text=json.dumps(dict(tokensIn=12, tokensOut=5, cacheReads=3, cacheWrites=2, cost=0.5)))
             path = f".config/Code/User/globalStorage/{extension}/tasks/same-task/ui_messages.json"
-            write(path, [], [row, row, dict(row, say="text")])
+            if extension == "rooveterinaryinc.roo-cline":
+                # Seconds and milliseconds denoting the same instant are one event.
+                old_roo = dict(row, ts=int((NOW - dt.timedelta(days=3)).timestamp()),
+                               text=json.dumps(dict(apiProtocol="anthropic", tokensIn=4,
+                                                    cacheReads=10, cacheWrites=2, tokensOut=3)))
+                write(path, [], [dict(row, ts=MS // 1000), dict(row, ts=MS // 1000 * 1000), old_roo])
+            else:
+                write(path, [], [row, row, dict(row, say="text")])
         tokens = self.report()["tokens"]
         agents = {a["agent"]: a for a in tokens["agents"]}
         def window(name, key="last24Hours"):
             return agents[name][key]
-        expected = {"Gemini CLI": 17, "GitHub Copilot CLI": 25, "Pi": 15, "OpenClaw": 15,
+        expected = {"Gemini CLI": 17, "GitHub Copilot CLI": 100, "Pi": 30, "OpenClaw": 15,
                     "Qwen Code": 0, "Cline": 22, "Roo Code": 17, "Kilo Code": 17}
         self.assertEqual(len(agents), 11)
         for name, total in expected.items():
             self.assertEqual(window(name)["total"], total, name)
-        self.assertEqual(window("Pi")["estimatedCostUSD"], 0.25)
-        self.assertEqual(window("GitHub Copilot CLI")["output"], 4)
+        self.assertEqual(window("Pi")["estimatedCostUSD"], 0.50)
+        self.assertEqual(window("GitHub Copilot CLI")["output"], 16)
         self.assertEqual(window("GitHub Copilot CLI")["estimatedCostUSD"], 0)
         self.assertEqual(window("Cline")["input"], 12)
         self.assertEqual(window("Roo Code")["input"], 7)
+        self.assertEqual(window("Roo Code", "last7Days")["total"], 17 + 19)
         self.assertEqual(window("Qwen Code", "last30Days")["output"], 6)
         self.assertEqual(window("Gemini CLI", "last7Days")["total"], 34)
-        self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20)
+        self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20 + 19)
 
         if shutil.which("tmux"):
             mux = ["tmux", "-f", "/dev/null", "-S", str(self.root / "usage-socket")]
@@ -332,6 +351,56 @@ class CLI(unittest.TestCase):
             self.assertNotIn("Qwen Code", rendered)
             self.assertIn("Total", rendered)
             self.assertIn("cached · included in total", rendered)
+
+    def test_cline_cached_inputs(self):
+        tasks = self.root / ".config/Code/User/globalStorage/saoudrizwan.claude-dev/tasks"
+        for provider, classic, uncached in [
+            ("openai", True, 8), ("litellm", True, 8), ("openai-native", True, 12),
+            ("anthropic", True, 12), ("openai", False, 12), (None, True, 12),
+        ]:
+            with self.subTest(provider=provider, classic=classic):
+                payload = dict(tokensIn=12, tokensOut=2, cacheReads=4, cacheWrites=0)
+                if classic:
+                    payload["request"] = "test"
+                path = tasks / "one/ui_messages.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps([dict(type="say", say="api_req_started", ts=MS,
+                    modelInfo=dict(modelId="known", providerId=provider), text=json.dumps(payload))]))
+                cline = next(a for a in self.report()["tokens"]["agents"] if a["agent"] == "Cline")
+                usage = cline["last24Hours"]
+                self.assertEqual((usage["input"], usage["cacheRead"], usage["total"]),
+                                 (uncached, 4, uncached + 6))
+
+    def test_local_source_read_errors(self):
+        chats = self.root / ".gemini/tmp/project/chats"
+        chats.mkdir(parents=True)
+        row = dict(type="gemini", id="valid", timestamp=TS, tokens=dict(input=9))
+        lines = self.log(chats, [b"{", b"\xff", row], "session-a")
+        bad_doc = chats / "session-b.json"
+        bad_doc.write_text("{")
+        cline = self.root / ".config/Code/User/globalStorage/saoudrizwan.claude-dev/tasks/one/ui_messages.json"
+        cline.parent.mkdir(parents=True)
+        msg = dict(type="say", say="api_req_started", ts=MS)
+        cline.write_text(json.dumps([dict(msg, text="{"), dict(msg, text="null"), msg,
+                                     dict(msg, text="{}"), dict(msg, say="text", text="plain"),
+                                     dict(msg, text='{"tokensOut": 3}')]))
+        agents = {a["agent"]: a for a in self.report()["tokens"]["agents"]}
+        self.assertEqual(agents["Gemini CLI"]["last24Hours"]["total"], 9)
+        self.assertIn(f"Skipped 2 malformed records in {lines}", agents["Gemini CLI"]["warnings"])
+        self.assertTrue(any(w.startswith(f"Cannot read {bad_doc}:") for w in agents["Gemini CLI"]["warnings"]))
+        self.assertEqual(agents["Cline"]["last24Hours"]["total"], 3)
+        self.assertIn(f"Skipped 3 malformed records in {cline}", agents["Cline"]["warnings"])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root bypasses file permissions")
+    def test_unreadable_local_source(self):
+        chats = self.root / ".qwen/projects/test/chats"
+        chats.mkdir(parents=True)
+        path = self.log(chats, [], "private")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+        agent = next(a for a in self.report()["tokens"]["agents"] if a["agent"] == "Qwen Code")
+        self.assertEqual((agent["sources"], agent["last24Hours"]["total"]), (0, 0))
+        self.assertTrue(any(w.startswith(f"Cannot read {path}:") for w in agent["warnings"]))
 
     def test_unknown_option(self):
         result = subprocess.run(

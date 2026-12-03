@@ -9,6 +9,7 @@ use std::{
 use anyhow::Result;
 use chrono::DateTime;
 use glob::{Pattern, glob};
+use rayon::prelude::*;
 use serde_json::Value;
 
 use super::{aggregation::summarize_agent, files::read_lines, prefer_duplicate};
@@ -67,16 +68,16 @@ fn sources(home: &Path) -> Vec<Source> {
             &["*/events.jsonl"],
         ),
         local(
-            "OpenClaw",
-            Format::Pi,
-            ".openclaw/agents",
-            &["*/sessions/*.jsonl"],
-        ),
-        local(
             "Pi",
             Format::Pi,
             ".pi/agent/sessions",
             &["*.jsonl", "*/*.jsonl"],
+        ),
+        local(
+            "OpenClaw",
+            Format::Pi,
+            ".openclaw/agents",
+            &["*/sessions/*.jsonl"],
         ),
         local(
             "Qwen Code",
@@ -102,11 +103,18 @@ fn sources(home: &Path) -> Vec<Source> {
 }
 
 fn timestamp(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| {
-        DateTime::parse_from_rfc3339(value.as_str()?)
-            .ok()
-            .map(|t| t.timestamp_millis())
-    })
+    if let Some(n) = value.as_i64() {
+        // Epoch seconds for contemporary sessions have ten digits, milliseconds thirteen.
+        return Some(if n.unsigned_abs() < 100_000_000_000 {
+            n * 1000
+        } else {
+            n
+        });
+    }
+
+    DateTime::parse_from_rfc3339(value.as_str()?)
+        .ok()
+        .map(|t| t.timestamp_millis())
 }
 
 fn number(v: &Value, key: &str) -> u64 {
@@ -137,7 +145,32 @@ fn event(
     Some(event)
 }
 
-fn parse_turn(format: Format, v: &Value, path: &Path, index: usize) -> Option<TokenEvent> {
+fn copilot_receipt_id(v: &Value) -> Option<String> {
+    let accounting = &v["data"]["usage"]["accounting"];
+    if let (Some(session), Some(sequence)) = (
+        accounting["sourceSessionId"]
+            .as_str()
+            .filter(|s| !s.is_empty()),
+        accounting["sequence"].as_u64().filter(|&n| n > 0),
+    ) {
+        return Some(format!("copilot:sequence:{session}:{sequence}"));
+    }
+    if let Some(id) = accounting["usageId"].as_str().filter(|s| !s.is_empty()) {
+        return Some(format!("copilot:usage:{id}"));
+    }
+    Some(format!(
+        "copilot:event:{}",
+        v["id"].as_str().filter(|s| !s.is_empty())?
+    ))
+}
+
+fn parse_turn(
+    format: Format,
+    v: &Value,
+    path: &Path,
+    index: usize,
+    invalid: &mut usize,
+) -> Option<TokenEvent> {
     let kind = v["type"].as_str()?;
     let ts = timestamp(&v["timestamp"]).or_else(|| timestamp(&v["ts"]))?;
     let mut usage = TokenUsage::default();
@@ -203,23 +236,33 @@ fn parse_turn(format: Format, v: &Value, path: &Path, index: usize) -> Option<To
             usage.reasoning = number(u, "reasoningTokens").min(output);
             usage.output = output - usage.reasoning;
             // Copilot's cost field is a quota multiplier, not a dollar amount.
-            event(
-                format!("copilot:{}", v["id"].as_str()?),
-                ts,
-                &u["model"],
-                None,
-                usage,
-            )
+            event(copilot_receipt_id(v)?, ts, &u["model"], None, usage)
         }
         Format::Editor { gross_input } if kind == "say" && v["say"] == "api_req_started" => {
-            let u: Value = serde_json::from_str(v["text"].as_str()?).ok()?;
+            let Some(u) = v["text"]
+                .as_str()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .filter(Value::is_object)
+            else {
+                *invalid += 1;
+                return None;
+            };
             usage.cache_read = number(&u, "cacheReads");
             usage.cache_write = number(&u, "cacheWrites");
             usage.input = number(&u, "tokensIn");
-            if gross_input {
-                usage.input = usage
-                    .input
-                    .saturating_sub(usage.cache_read + usage.cache_write);
+            // Classic Cline stores the request and usage together. Its OpenAI-compatible
+            // adapters report gross prompt tokens. The SDK writes a separate usage-only row.
+            let legacy_gross = u["request"].is_string()
+                && matches!(
+                    v["modelInfo"]["providerId"].as_str(),
+                    Some("openai" | "litellm")
+                );
+            let cached = usage.cache_read + usage.cache_write;
+            // Old Roo-family Anthropic rows stored net input. Cache larger than the
+            // reported input rules out the modern gross interpretation.
+            let legacy_net = u["apiProtocol"] == "anthropic" && cached > usage.input;
+            if (gross_input && !legacy_net) || legacy_gross {
+                usage.input = usage.input.saturating_sub(cached);
             }
             usage.output = number(&u, "tokensOut");
             let task = path.parent()?.file_name()?.to_str()?;
@@ -237,9 +280,10 @@ fn parse_turn(format: Format, v: &Value, path: &Path, index: usize) -> Option<To
 
 fn read_file(format: Format, path: &Path, mut emit: impl FnMut(TokenEvent)) -> Result<usize> {
     let mut index = 0;
+    let mut invalid_turns = 0;
     let mut record = |v: &Value| {
         index += 1;
-        if let Some(e) = parse_turn(format, v, path, index) {
+        if let Some(e) = parse_turn(format, v, path, index, &mut invalid_turns) {
             emit(e);
         }
     };
@@ -269,10 +313,10 @@ fn read_file(format: Format, path: &Path, mut emit: impl FnMut(TokenEvent)) -> R
                 Err(_) => invalid += 1,
             }
         })?;
-        Ok(invalid + skipped)
+        Ok(invalid + skipped + invalid_turns)
     } else {
         visit(&serde_json::from_reader(BufReader::new(File::open(path)?))?);
-        Ok(0)
+        Ok(invalid_turns)
     }
 }
 
@@ -299,12 +343,24 @@ pub fn collect(options: &CollectorOptions) -> Vec<AgentUsage> {
                 }
             }
             let mut readable = false;
-            for path in files {
-                let result = read_file(source.format, &path, |e| {
-                    if e.timestamp >= earliest && !seen.contains(&e.id) {
-                        prefer_duplicate(&mut events, e);
-                    }
-                });
+            // Read independently, then merge in path order so duplicate selection
+            // and warnings stay deterministic. Discard old turns before buffering.
+            let results: Vec<_> = files
+                .into_par_iter()
+                .map(|path| {
+                    let mut turns = Vec::new();
+                    let result = read_file(source.format, &path, |e| {
+                        if e.timestamp >= earliest && !seen.contains(&e.id) {
+                            turns.push(e);
+                        }
+                    });
+                    (path, turns, result)
+                })
+                .collect();
+            for (path, turns, result) in results {
+                for turn in turns {
+                    prefer_duplicate(&mut events, turn);
+                }
                 match result {
                     Ok(n) => {
                         readable = true;
