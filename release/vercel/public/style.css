@@ -216,45 +216,13 @@ h1 span {
 .dither-field canvas[hidden] {
   display: none;
 }
-.playback {
-  position: absolute;
-  right: max(clamp(24px, 2.5vw, 48px), calc((100% - 1600px) / 2));
-  bottom: 12px;
-  z-index: 1;
-  width: 33px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: var(--ink);
-}
-.playback[hidden] {
-  display: none;
-}
-.playback:hover {
-  background: #29312a;
-}
-.playback i {
-  width: 9px;
-  height: 11px;
-  border-inline: 3px solid currentColor;
-}
-.playback[data-paused] i {
-  width: 0;
-  height: 0;
-  border: 0;
-  border-block: 6px solid transparent;
-  border-left: 9px solid currentColor;
-}
 .compat {
   border-block: 1px solid var(--line);
 }
 .integrations {
   --harness-gap: clamp(26px, 3vw, 44px);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 0 22px;
   min-height: 77px;
@@ -288,8 +256,7 @@ h1 span {
 .integrations img[src$="/qwen-code.svg"] {
   filter: brightness(0) invert(1);
 }
-.integrations ul[aria-hidden],
-.integrations .harness-toggle {
+.integrations ul[aria-hidden] {
   display: none;
 }
 @keyframes harness-scroll {
@@ -311,14 +278,6 @@ h1 span {
     display: flex;
     flex-wrap: nowrap;
     padding-inline: calc(var(--harness-gap) / 2);
-  }
-  .integrations[data-paused] .harness-track {
-    animation-play-state: paused;
-  }
-  .integrations .harness-toggle:not([hidden]) {
-    display: grid;
-    position: static;
-    height: 33px;
   }
 }
 #terminal-demo {
@@ -549,7 +508,7 @@ footer > a:last-child {
     background: linear-gradient(90deg, #101513f0, #101513df 42%, #1015139c 76%, #10151359);
   }
   .integrations {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     row-gap: 10px;
     padding-block: 14px;
   }

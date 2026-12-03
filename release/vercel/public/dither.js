@@ -87,7 +87,6 @@ void main() {
 `;
   const canvas = document.getElementById("dither");
   const field = canvas.parentElement;
-  const control = document.querySelector(".playback");
   const gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" });
   if (!gl) return;
   function compile(type, source) {
@@ -132,7 +131,6 @@ void main() {
   const center = gl.getUniformLocation(program, "uCenter");
   const time = gl.getUniformLocation(program, "iTime");
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
-  let paused = preference.matches;
   let visible = false;
   let animation = 0;
   let previous = null;
@@ -163,26 +161,14 @@ void main() {
   function sync() {
     cancelAnimationFrame(animation);
     previous = null;
-    const label = paused ? "Play background animation" : "Pause background animation";
-    control.setAttribute("aria-label", label);
-    control.title = label;
-    control.toggleAttribute("data-paused", paused);
-    if (visible && !paused && !document.hidden && !gl.isContextLost())
+    if (visible && !preference.matches && !document.hidden && !gl.isContextLost())
       animation = requestAnimationFrame(tick);
   }
   canvas.addEventListener("webglcontextlost", () => {
     cancelAnimationFrame(animation);
     canvas.hidden = true;
-    control.hidden = true;
   });
-  control.addEventListener("click", () => {
-    paused = !paused;
-    sync();
-  });
-  preference.addEventListener("change", () => {
-    paused = preference.matches;
-    sync();
-  });
+  preference.addEventListener("change", sync);
   document.addEventListener("visibilitychange", sync);
   new ResizeObserver(resize).observe(field);
   new IntersectionObserver(([entry]) => {
@@ -191,6 +177,5 @@ void main() {
   }).observe(field);
   resize();
   canvas.hidden = false;
-  control.hidden = false;
   sync();
 })();
