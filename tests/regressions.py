@@ -657,6 +657,7 @@ class CLI(unittest.TestCase):
         report = self.report()
         self.assertEqual(report["github"]["source"], "rest")
         self.assertFalse(report["github"]["totalsExact"])
+        self.assertIn("timed out", " ".join(report["warnings"]))
         self.assertEqual(report["github"]["last30Days"]["mergedPrs"], 1)
         self.assertTrue(report["warnings"])
         self.assertEqual(report["tokens"]["last24Hours"]["total"], 100)

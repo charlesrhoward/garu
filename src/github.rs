@@ -190,7 +190,7 @@ fn collect_history(
     let mut overlap = false;
     let mut records = HashMap::new();
     let since = now - chrono::Duration::days(30);
-    let complete = loop {
+    let partial_reason = loop {
         // Older updates cannot hide newer merges. A recently updated old merge
         // can appear anywhere on a page, so use updatedAt for the stopping rule.
         let reached_start = page.nodes.last().is_some_and(|pr| pr.updated_at < since);
@@ -200,23 +200,29 @@ fn collect_history(
         }
         if reached_start || !page.page_info.has_next_page {
             if overlap {
-                break false;
+                break Some("overlapping history pages".to_owned());
             }
             if cursors.is_empty() {
-                break true;
+                break None;
             }
             // Updates can move PRs across an outstanding cursor. Verify the head
             // still identifies the same ordering before certifying multiple pages.
-            let check = history_page(None, 1, deadline, commands);
-            break check.is_ok_and(|v| {
-                v.login == account && v.pull_requests.nodes.first().map(head) == initial_head
-            });
+            break match history_page(None, 1, deadline, commands) {
+                Ok(v)
+                    if v.login == account
+                        && v.pull_requests.nodes.first().map(head) == initial_head =>
+                {
+                    None
+                }
+                Ok(_) => Some("GitHub history changed during pagination".to_owned()),
+                Err(err) => Some(err.to_string()),
+            };
         }
         let Some(cursor) = page.page_info.end_cursor.filter(|c| !c.is_empty()) else {
-            break false;
+            break Some("missing history cursor".to_owned());
         };
         if empty || !cursors.insert(cursor.clone()) {
-            break false;
+            break Some("history pagination stopped advancing".to_owned());
         }
         match history_page(Some(&cursor), 100, deadline, commands) {
             Ok(viewer) => {
@@ -226,10 +232,10 @@ fn collect_history(
                 );
                 page = viewer.pull_requests;
             }
-            Err(_) => break false,
+            Err(err) => break Some(err.to_string()),
         }
     };
-    Ok(summarize(account, &records, now, complete, "graphql"))
+    Ok(summarize(account, &records, now, partial_reason, "graphql"))
 }
 
 // Keep repository search available on GitHub hosts where the history query
@@ -238,6 +244,7 @@ fn collect_rest(
     now: DateTime<Utc>,
     deadline: Instant,
     commands: &GitHubCommands,
+    history_error: &anyhow::Error,
 ) -> Result<GitHubMetrics> {
     let account = run_github(
         &["api".into(), "user".into(), "--jq".into(), ".login".into()],
@@ -252,6 +259,7 @@ fn collect_rest(
         format(now)
     );
     let mut records = HashMap::new();
+    let mut reason = format!("using search after history failed ({history_error})");
     for page in 1..=10 {
         let fields = r#"[.items[] | if .pull_request.merged_at == null then null else {
             id: .node_id, mergedAt: .pull_request.merged_at, updatedAt: .updated_at,
@@ -275,7 +283,10 @@ fn collect_rest(
             .and_then(|output| Ok(serde_json::from_str::<Vec<Option<MergedPr>>>(&output)?));
         let rows = match result {
             Ok(rows) => rows,
-            Err(_) if page > 1 => break,
+            Err(err) if page > 1 => {
+                reason.push_str(&format!(". Search page {page} failed ({err})"));
+                break;
+            }
             Err(err) => return Err(err),
         };
         let last = rows.len() < 100;
@@ -286,7 +297,7 @@ fn collect_rest(
             break;
         }
     }
-    Ok(summarize(account, &records, now, false, "rest"))
+    Ok(summarize(account, &records, now, Some(reason), "rest"))
 }
 
 fn summarize_window<'a>(
@@ -328,7 +339,7 @@ fn summarize(
     account: String,
     records: &HashMap<String, MergedPr>,
     now: DateTime<Utc>,
-    complete: bool,
+    partial_reason: Option<String>,
     source: &str,
 ) -> GitHubMetrics {
     let [day, week, month] = [1, 7, 30]
@@ -338,8 +349,9 @@ fn summarize(
         last24_hours: day,
         last7_days: week,
         last30_days: month,
-        totals_exact: complete,
-        truncated: !complete,
+        totals_exact: partial_reason.is_none(),
+        truncated: partial_reason.is_some(),
+        partial_reason,
         source: source.to_owned(),
     }
 }
@@ -352,6 +364,7 @@ pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
             now,
             Instant::now() + REQUEST_TIMEOUT,
             &options.github_commands,
+            &err,
         )
         .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
     })
@@ -393,7 +406,7 @@ mod tests {
                 )
             })
             .collect();
-        let metrics = summarize("me".into(), &records, now, true, "graphql");
+        let metrics = summarize("me".into(), &records, now, None, "graphql");
         assert_eq!(
             [
                 metrics.last24_hours.merged_prs,
