@@ -26,7 +26,7 @@ pub fn collect_garu_data(options: &CollectorOptions) -> Result<GaruData> {
     let github = match github_result {
         Ok(github) => {
             if github.truncated {
-                warnings.push("GitHub: repository breakdown is partial".to_string());
+                warnings.push("GitHub: PR totals and repository breakdown are partial".to_string());
             }
             Some(github)
         }

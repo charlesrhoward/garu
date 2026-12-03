@@ -10,128 +10,71 @@ use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-use crate::types::{CollectorOptions, DAY_MS, GitHubMetrics, RepositoryShipping, ShippingWindow};
+use crate::types::{CollectorOptions, GitHubMetrics, RepositoryShipping, ShippingWindow};
 
-const SEARCH_QUERY: &str = "query($q: String!, $cursor: String) {\n  search(type: ISSUE, query: $q, first: 100, after: $cursor) {\n    issueCount\n    pageInfo { hasNextPage endCursor }\n    nodes {\n      __typename\n      ... on PullRequest {\n        number\n        mergedAt\n        repository { nameWithOwner }\n      }\n    }\n  }\n}";
-
-// Count each rolling window independently of the 1,000 searchable detail rows.
-const TOTALS_QUERY: &str = "query($day: String!, $week: String!, $month: String!) {
-  viewer { login }
-  day: search(type: ISSUE, query: $day, first: 1) { issueCount }
-  week: search(type: ISSUE, query: $week, first: 1) { issueCount }
-  month: search(type: ISSUE, query: $month, first: 1) { issueCount }
+const HISTORY_QUERY: &str = "query($cursor: String, $size: Int!) {
+  viewer {
+    login
+    pullRequests(first: $size, after: $cursor, states: [MERGED],
+                 orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes { id mergedAt updatedAt repository { nameWithOwner } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
 }";
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const HISTORY_TIMEOUT: Duration = Duration::from_secs(120);
+
 #[derive(Deserialize)]
-struct TotalsResponse {
-    data: TotalsData,
+struct HistoryResponse {
+    data: ViewerData,
+    #[serde(default)]
+    errors: Vec<serde::de::IgnoredAny>,
 }
+
 #[derive(Deserialize)]
-struct TotalsData {
+struct ViewerData {
     viewer: Viewer,
-    day: SearchCount,
-    week: SearchCount,
-    month: SearchCount,
 }
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Viewer {
     login: String,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SearchCount {
-    issue_count: u64,
-}
-
-fn merge_range(now: DateTime<Utc>, days: i64) -> String {
-    let timestamp = |time: DateTime<Utc>| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    format!(
-        "{}..{}",
-        timestamp(now - chrono::Duration::days(days)),
-        timestamp(now)
-    )
-}
-
-fn fetch_totals(
-    now: DateTime<Utc>,
-    deadline: Instant,
-    commands: &GitHubCommands,
-) -> Result<TotalsData> {
-    let mut args = vec![
-        "api".into(),
-        "graphql".into(),
-        "-f".into(),
-        format!("query={TOTALS_QUERY}"),
-    ];
-    for (alias, days) in [("day", 1), ("week", 7), ("month", 30)] {
-        args.extend([
-            "-f".into(),
-            format!(
-                "{alias}=is:pr is:merged author:@me merged:{}",
-                merge_range(now, days)
-            ),
-        ]);
-    }
-    let response: TotalsResponse = serde_json::from_str(&run_github(&args, deadline, commands)?)?;
-    Ok(response.data)
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GitHubPullRequest {
-    number: u64,
-    closed_at: String,
-    repository: GitHubRepository,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GitHubRepository {
-    name_with_owner: String,
-}
-
-#[derive(Deserialize)]
-struct GraphQLResponse {
-    data: Option<GraphQLData>,
-}
-
-#[derive(Deserialize)]
-struct GraphQLData {
-    search: Option<GraphQLSearch>,
+    pull_requests: Connection,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GraphQLSearch {
-    issue_count: Option<usize>,
-    page_info: GraphQLPageInfo,
-    nodes: Vec<Option<GraphQLNode>>,
+struct Connection {
+    nodes: Vec<MergedPr>,
+    page_info: PageInfo,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GraphQLPageInfo {
+struct PageInfo {
     has_next_page: bool,
     end_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GraphQLNode {
-    #[serde(rename = "__typename")]
-    kind: String,
-    number: Option<u64>,
-    merged_at: Option<String>,
-    repository: Option<GitHubRepository>,
+struct MergedPr {
+    id: String,
+    merged_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    repository: Repository,
 }
 
-struct SearchResult {
-    pull_requests: Vec<GitHubPullRequest>,
-    truncated: bool,
-    source: &'static str,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repository {
+    name_with_owner: String,
 }
 
-// Registration and cancellation share a lock so quitting cannot race a new fallback process.
+// Registration and cancellation share a lock so quitting cannot race a new gh process.
 #[derive(Default)]
 pub struct GitHubCommands(Mutex<CommandState>);
 
@@ -203,129 +146,165 @@ fn run_github(args: &[String], deadline: Instant, commands: &GitHubCommands) -> 
     Ok(out)
 }
 
-fn fetch_rest(
-    account: &str,
-    range: &str,
+fn history_page(
+    cursor: Option<&str>,
+    size: u8,
     deadline: Instant,
     commands: &GitHubCommands,
-) -> Result<SearchResult> {
+) -> Result<Viewer> {
+    let mut args = vec![
+        "api".into(),
+        "graphql".into(),
+        "-f".into(),
+        format!("query={HISTORY_QUERY}"),
+        "-F".into(),
+        format!("size={size}"),
+    ];
+    if let Some(cursor) = cursor {
+        args.extend(["-f".into(), format!("cursor={cursor}")]);
+    }
     let output = run_github(
-        &[
-            "search".into(),
-            "prs".into(),
-            "--author".into(),
-            account.into(),
-            "--merged-at".into(),
-            range.to_owned(),
-            "--sort".into(),
-            "updated".into(),
-            "--order".into(),
-            "desc".into(),
-            "--limit".into(),
-            "1000".into(),
-            "--json".into(),
-            "number,closedAt,repository".into(),
-        ],
+        &args,
+        deadline.min(Instant::now() + REQUEST_TIMEOUT),
+        commands,
+    )?;
+    let response: HistoryResponse = serde_json::from_str(&output)?;
+    anyhow::ensure!(
+        response.errors.is_empty(),
+        "GitHub returned incomplete PR history"
+    );
+    Ok(response.data.viewer)
+}
+
+fn collect_history(
+    now: DateTime<Utc>,
+    deadline: Instant,
+    commands: &GitHubCommands,
+) -> Result<GitHubMetrics> {
+    let first = history_page(None, 100, deadline, commands)?;
+    let account = first.login;
+    let mut page = first.pull_requests;
+    let head = |pr: &MergedPr| (pr.id.clone(), pr.updated_at);
+    let initial_head = page.nodes.first().map(head);
+    let mut cursors = HashSet::new();
+    let mut overlap = false;
+    let mut records = HashMap::new();
+    let since = now - chrono::Duration::days(30);
+    let complete = loop {
+        // Older updates cannot hide newer merges. A recently updated old merge
+        // can appear anywhere on a page, so use updatedAt for the stopping rule.
+        let reached_start = page.nodes.last().is_some_and(|pr| pr.updated_at < since);
+        let empty = page.nodes.is_empty();
+        for pr in page.nodes {
+            overlap |= records.insert(pr.id.clone(), pr).is_some();
+        }
+        if reached_start || !page.page_info.has_next_page {
+            if overlap {
+                break false;
+            }
+            if cursors.is_empty() {
+                break true;
+            }
+            // Updates can move PRs across an outstanding cursor. Verify the head
+            // still identifies the same ordering before certifying multiple pages.
+            let check = history_page(None, 1, deadline, commands);
+            break check.is_ok_and(|v| {
+                v.login == account && v.pull_requests.nodes.first().map(head) == initial_head
+            });
+        }
+        let Some(cursor) = page.page_info.end_cursor.filter(|c| !c.is_empty()) else {
+            break false;
+        };
+        if empty || !cursors.insert(cursor.clone()) {
+            break false;
+        }
+        match history_page(Some(&cursor), 100, deadline, commands) {
+            Ok(viewer) => {
+                anyhow::ensure!(
+                    viewer.login == account,
+                    "GitHub account changed during collection"
+                );
+                page = viewer.pull_requests;
+            }
+            Err(_) => break false,
+        }
+    };
+    Ok(summarize(account, &records, now, complete, "graphql"))
+}
+
+// Keep repository search available on GitHub hosts where the history query
+// fails. Even an exhausted search can omit PRs, so its counts are always partial.
+fn collect_rest(
+    now: DateTime<Utc>,
+    deadline: Instant,
+    commands: &GitHubCommands,
+) -> Result<GitHubMetrics> {
+    let account = run_github(
+        &["api".into(), "user".into(), "--jq".into(), ".login".into()],
         deadline,
         commands,
     )?;
-    let mut pull_requests: Vec<GitHubPullRequest> = serde_json::from_str(&output)?;
-    let truncated = pull_requests.len() >= 1000;
-    let mut seen = HashSet::new();
-    pull_requests.retain(|pr| seen.insert((pr.repository.name_with_owner.clone(), pr.number)));
-    Ok(SearchResult {
-        truncated,
-        pull_requests,
-        source: "rest",
-    })
-}
-
-fn fetch_graphql(
-    account: &str,
-    range: &str,
-    deadline: Instant,
-    commands: &GitHubCommands,
-) -> Result<SearchResult> {
-    let query = format!("is:pr is:merged author:{account} merged:{range} sort:updated-desc");
-    let mut pull_requests = vec![];
-    let mut seen = HashSet::new();
-    let mut cursor: Option<String> = None;
-    let mut count = 0;
-    let mut cursors = HashSet::new();
-    let mut has_next_page = true;
-    while has_next_page && pull_requests.len() < 1000 {
-        let mut args = vec![
+    let account = account.trim().to_owned();
+    let format = |time: DateTime<Utc>| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let search = format!(
+        "q=is:pr is:merged author:{account} merged:{}..{}",
+        format(now - chrono::Duration::days(30)),
+        format(now)
+    );
+    let mut records = HashMap::new();
+    for page in 1..=10 {
+        let fields = r#"[.items[] | {
+            id: .node_id, mergedAt: .pull_request.merged_at, updatedAt: .updated_at,
+            repository: {nameWithOwner: (.repository_url | split("/") | .[-2:] | join("/"))}
+        }]"#;
+        let args = [
             "api".into(),
-            "graphql".into(),
+            "--method".into(),
+            "GET".into(),
+            "search/issues".into(),
             "-f".into(),
-            format!("query={SEARCH_QUERY}"),
-            "-f".into(),
-            format!("q={query}"),
+            search.clone(),
+            "-F".into(),
+            "per_page=100".into(),
+            "-F".into(),
+            format!("page={page}"),
+            "--jq".into(),
+            fields.into(),
         ];
-        if let Some(cursor) = &cursor {
-            args.extend(["-f".into(), format!("cursor={cursor}")]);
-        }
-        let page = match run_github(&args, deadline, commands) {
-            Ok(page) => page,
-            Err(_) if !pull_requests.is_empty() => break,
-            Err(error) => return Err(error),
+        let result = run_github(&args, deadline, commands)
+            .and_then(|output| Ok(serde_json::from_str::<Vec<MergedPr>>(&output)?));
+        let rows = match result {
+            Ok(rows) => rows,
+            Err(_) if page > 1 => break,
+            Err(err) => return Err(err),
         };
-        let response: GraphQLResponse = serde_json::from_str(&page)?;
-        let search = response
-            .data
-            .and_then(|data| data.search)
-            .ok_or_else(|| anyhow!("GraphQL returned no search data"))?;
-        count = count.max(search.issue_count.unwrap_or(0));
-        for node in search.nodes.into_iter().flatten() {
-            if node.kind != "PullRequest" || node.merged_at.is_none() || node.repository.is_none() {
-                continue;
-            }
-            let repository = node.repository.unwrap();
-            let key = format!(
-                "{}#{}",
-                repository.name_with_owner,
-                node.number.unwrap_or(pull_requests.len() as u64)
-            );
-            if !seen.insert(key) {
-                continue;
-            }
-            pull_requests.push(GitHubPullRequest {
-                number: node.number.unwrap_or(0),
-                closed_at: node.merged_at.unwrap(),
-                repository,
-            });
+        let last = rows.len() < 100;
+        for pr in rows {
+            records.insert(pr.id.clone(), pr);
         }
-        has_next_page = search.page_info.has_next_page;
-        cursor = search.page_info.end_cursor;
-        if cursor.as_ref().is_none_or(|c| !cursors.insert(c.clone())) || cursors.len() >= 10 {
+        if last {
             break;
         }
     }
-    Ok(SearchResult {
-        truncated: has_next_page || count > pull_requests.len(),
-        pull_requests,
-        source: "graphql",
-    })
+    Ok(summarize(account, &records, now, false, "rest"))
 }
 
-fn summarize_window(
-    pull_requests: &[GitHubPullRequest],
-    since_ms: i64,
-    now_ms: i64,
+fn summarize_window<'a>(
+    records: impl Iterator<Item = &'a MergedPr>,
+    since: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> ShippingWindow {
     let mut repositories: HashMap<String, u64> = HashMap::new();
     let mut merged_prs = 0;
-    for pull_request in pull_requests {
-        let Ok(merged_at) = DateTime::parse_from_rfc3339(&pull_request.closed_at) else {
-            continue;
-        };
-        let merged_at = merged_at.timestamp() * 1000;
-        if merged_at < since_ms || merged_at > now_ms {
+    for pr in records {
+        if pr.merged_at.timestamp() < since.timestamp()
+            || pr.merged_at.timestamp() > now.timestamp()
+        {
             continue;
         }
         merged_prs += 1;
         *repositories
-            .entry(pull_request.repository.name_with_owner.clone())
+            .entry(pr.repository.name_with_owner.clone())
             .or_default() += 1;
     }
     let mut top_repositories: Vec<_> = repositories
@@ -345,52 +324,79 @@ fn summarize_window(
     }
 }
 
-pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
-    // GitHub indexes merge timestamps to the second. Use the same bounds for local summaries.
-    let now = DateTime::from_timestamp(options.now.timestamp(), 0).unwrap();
-    let now_ms = now.timestamp_millis();
-    let range = merge_range(now, 30);
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let commands = &options.github_commands;
-    let totals = fetch_totals(now, deadline, commands).ok();
-    let account = match &totals {
-        Some(data) => data.viewer.login.clone(),
-        None => run_github(
-            &["api".into(), "user".into(), "--jq".into(), ".login".into()],
-            deadline,
-            commands,
-        )?
-        .trim()
-        .to_owned(),
-    };
-    let details = fetch_graphql(&account, &range, deadline, commands).or_else(|err| {
-        fetch_rest(&account, &range, deadline, commands)
-            .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
-    });
-    let result = match details {
-        Ok(details) => details,
-        Err(_) if totals.is_some() => SearchResult {
-            pull_requests: Vec::new(),
-            truncated: true,
-            source: "graphql",
-        },
-        Err(error) => return Err(error),
-    };
-    let [mut day, mut week, mut month] = [1, 7, 30]
-        .map(|days| summarize_window(&result.pull_requests, now_ms - days * DAY_MS, now_ms));
-    let totals_exact = totals.is_some() || !result.truncated;
-    if let Some(totals) = totals {
-        day.merged_prs = totals.day.issue_count;
-        week.merged_prs = totals.week.issue_count;
-        month.merged_prs = totals.month.issue_count;
-    }
-    Ok(GitHubMetrics {
+fn summarize(
+    account: String,
+    records: &HashMap<String, MergedPr>,
+    now: DateTime<Utc>,
+    complete: bool,
+    source: &str,
+) -> GitHubMetrics {
+    let [day, week, month] = [1, 7, 30]
+        .map(|days| summarize_window(records.values(), now - chrono::Duration::days(days), now));
+    GitHubMetrics {
         account,
         last24_hours: day,
         last7_days: week,
         last30_days: month,
-        totals_exact,
-        truncated: result.truncated,
-        source: result.source.to_string(),
+        totals_exact: complete,
+        truncated: !complete,
+        source: source.to_owned(),
+    }
+}
+
+pub fn collect_github(options: &CollectorOptions) -> Result<GitHubMetrics> {
+    let now = DateTime::from_timestamp(options.now.timestamp(), 0).unwrap();
+    let start = Instant::now();
+    collect_history(now, start + HISTORY_TIMEOUT, &options.github_commands).or_else(|err| {
+        collect_rest(now, start + REQUEST_TIMEOUT, &options.github_commands)
+            .map_err(|fallback| anyhow!("{err}; REST fallback: {fallback}"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeDelta;
+
+    #[test]
+    fn all_windows_include_both_endpoints_at_github_timestamp_precision() {
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let offsets = [
+            TimeDelta::seconds(1),
+            TimeDelta::zero(),
+            -TimeDelta::days(1),
+            -TimeDelta::days(1) - TimeDelta::seconds(1),
+            -TimeDelta::days(7),
+            -TimeDelta::days(7) - TimeDelta::seconds(1),
+            -TimeDelta::days(30),
+            -TimeDelta::days(30) - TimeDelta::seconds(1),
+        ];
+        let records = offsets
+            .into_iter()
+            .enumerate()
+            .map(|(i, offset)| {
+                let id = i.to_string();
+                (
+                    id.clone(),
+                    MergedPr {
+                        id,
+                        merged_at: now + offset,
+                        updated_at: now,
+                        repository: Repository {
+                            name_with_owner: "org/repo".into(),
+                        },
+                    },
+                )
+            })
+            .collect();
+        let metrics = summarize("me".into(), &records, now, true, "graphql");
+        assert_eq!(
+            [
+                metrics.last24_hours.merged_prs,
+                metrics.last7_days.merged_prs,
+                metrics.last30_days.merged_prs
+            ],
+            [2, 4, 6]
+        );
+    }
 }

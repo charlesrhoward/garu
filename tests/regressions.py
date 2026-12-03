@@ -544,89 +544,104 @@ class CLI(unittest.TestCase):
         if not IS_BUN:
             self.assertIn("UTF-8", " ".join(agent["warnings"]))
 
-    def search_stub(self, count=1, repeat=False, nodes=None):
-        if nodes is None:
-            nodes = [
-                dict(
-                    __typename="PullRequest",
-                    number=1,
-                    mergedAt=TS,
-                    repository={"nameWithOwner": "me/repo"},
-                )
-            ]
-        page = dict(
-            issueCount=count,
-            nodes=nodes,
-            pageInfo=dict(hasNextPage=repeat, endCursor="cursor" if repeat else None),
-        )
-        (self.root / "search").write_text(json.dumps({"data": {"search": page}}))
-        self.github_counts(1, 1, count)
-        self.gh(
-            'case "$*" in *"viewer {"*) cat "' + str(self.root / "counts")
-            + '";; *"search(type"*) cat "' + str(self.root / "search")
-            + '";; *) exit 1;; esac'
-        )
+    def merged_pr(self, number, days=0, repo="me/repo"):
+        merged = (NOW - dt.timedelta(days=days)).isoformat()
+        return dict(id=f"PR_{number}", mergedAt=merged, updatedAt=merged,
+                    repository={"nameWithOwner": repo})
 
-    def github_counts(self, day, week, month):
-        (self.root / "counts").write_text(json.dumps({"data": {
-            "viewer": {"login": "me"}, "day": {"issueCount": day},
-            "week": {"issueCount": week}, "month": {"issueCount": month},
-        }}))
+    def history_stub(self, nodes, *, more=False, search_counts=None):
+        # Match the production query and require the correct cursor on each page.
+        pages = [nodes[i:i + 100] for i in range(0, len(nodes), 100)] or [[]]
+        root = shlex.quote(str(self.root))
+        script = [
+            f"cd {root} || exit 1",
+            'case "$*" in *"pullRequests("*"MERGED"*"UPDATED_AT"*"DESC"*) ;; *) exit 1;; esac',
+            'for arg do case "$arg" in cursor=*) page=${arg#cursor=};; esac; done',
+            'cat "page-${page:-0}"',
+        ]
+        if search_counts:
+            day, week, month = search_counts
+            data = {"viewer": {"login": "me"}, "day": {"issueCount": day},
+                    "week": {"issueCount": week}, "month": {"issueCount": month}}
+            (self.root / "search-counts").write_text(json.dumps({"data": data}))
+            script.insert(1, 'case "$*" in *"issueCount"*) cat search-counts; exit;; esac')
+        for index, batch in enumerate(pages):
+            another = index + 1 < len(pages) or more
+            page = dict(nodes=batch, pageInfo=dict(hasNextPage=another,
+                        endCursor=str(index + 1) if another else None))
+            (self.root / f"page-{index}").write_text(json.dumps(
+                {"data": {"viewer": {"login": "me", "pullRequests": page}}}))
+        self.gh("\n".join(script))
 
-    def test_counts_survive_partial_and_unavailable_repository_pages(self):
-        self.search_stub(count=1373, repeat=True)
-        self.github_counts(129, 224, 1373)
-        for detail_available in (True, False):
-            if not detail_available:
-                (self.root / "search").unlink()
-            report = self.report()["github"]
-            self.assertIsNotNone(report)
-            self.assertEqual([report[k]["mergedPrs"] for k in
-                ("last24Hours", "last7Days", "last30Days")], [129, 224, 1373])
-            self.assertTrue(report["totalsExact"])
-            self.assertTrue(report["truncated"])
-            detail = report["last30Days"]["topRepositories"]
-            self.assertEqual(len(detail), int(detail_available))
+    def test_merged_history_includes_two_prs_missing_from_search(self):
+        nodes = [self.merged_pr(i, days) for i, days in enumerate(
+            [0] * 59 + [3] * 184 + [15] * 1136)]
+        nodes.extend([self.merged_pr(2001, 20, "me/one"),
+                      self.merged_pr(2002, 28, "me/two")])
+        self.history_stub(nodes, search_counts=(59, 243, 1379))
+        g = self.report()["github"]
+        self.assertEqual([g[k]["mergedPrs"] for k in
+            ("last24Hours", "last7Days", "last30Days")], [59, 243, 1381])
+        self.assertEqual(g["last30Days"]["topRepositories"][0]["mergedPrs"], 1379)
+        self.assertTrue(g["totalsExact"])
+        self.assertFalse(g["truncated"])
 
-    def test_completed_details_can_be_newer_than_the_headline_snapshot(self):
-        self.search_stub()
-        self.github_counts(0, 0, 0)
-        github = self.report()["github"]
-        self.assertFalse(github["truncated"])
-        self.assertEqual(github["last30Days"]["mergedPrs"], 0)
-        self.assertEqual(github["last30Days"]["topRepositories"][0]["mergedPrs"], 1)
-
-    def test_shipping(self):
-        for count, repeat, truncated in [
-            (1, False, False),
-            (1001, False, True),
-            (1, True, True),
-        ]:
-            self.search_stub(count, repeat)
+    def test_incomplete_history_never_confirms_totals(self):
+        self.history_stub([self.merged_pr(1)], more=True)
+        for failure in ("missing page", "repeated cursor", "malformed record", "graphql error"):
+            if failure != "missing page":
+                page = json.loads((self.root / "page-0").read_text())
+                if failure == "malformed record":
+                    page["data"]["viewer"]["pullRequests"]["nodes"][0]["mergedAt"] = None
+                elif failure == "graphql error":
+                    page["errors"] = [{"message": "incomplete response"}]
+                    page["data"]["viewer"]["pullRequests"]["pageInfo"]["hasNextPage"] = False
+                (self.root / "page-1").write_text(json.dumps(page))
             report = self.report()
-            self.assertIsNotNone(report["github"])
-            for key in ["last24Hours", "last7Days", "last30Days"]:
-                self.assertEqual(report["github"][key]["mergedPrs"], count if key == "last30Days" else 1)
-            self.assertEqual(report["github"]["truncated"], truncated)
-            self.assertEqual(
-                any(w.startswith("GitHub:") for w in report["warnings"]), truncated
-            )
+            g = report["github"]
+            self.assertFalse(g["totalsExact"], failure)
+            self.assertTrue(g["truncated"], failure)
+            self.assertEqual(g["last30Days"]["mergedPrs"], 1)
+            self.assertIn("partial", " ".join(report["warnings"]))
+
+    def test_history_moving_during_pagination_is_partial(self):
+        nodes = [self.merged_pr(i) for i in range(101)]
+        self.history_stub(nodes)
+        path = self.root / "gh"
+        # A different first PR on the final check means the cursor scan may have skipped a PR.
+        path.write_text(path.read_text().replace('for arg do',
+            'case "$*" in *"size=1") cat page-1; exit;; esac\nfor arg do'))
+        g = self.report()["github"]
+        self.assertFalse(g["totalsExact"])
+        self.assertTrue(g["truncated"])
+
+    def test_overlapping_history_pages_do_not_double_count(self):
+        self.history_stub([self.merged_pr(i) for i in range(100)] + [self.merged_pr(99)])
+        g = self.report()["github"]
+        self.assertEqual(g["last30Days"]["mergedPrs"], 100)
+        self.assertFalse(g["totalsExact"])
+
+    def test_shipping_filters_on_merge_time_and_stops_on_update_time(self):
+        rows = [self.merged_pr(1, -1), self.merged_pr(2, 45), self.merged_pr(3, 5),
+                self.merged_pr(4, 20), self.merged_pr(5, 31)]
+        rows[1]["updatedAt"] = TS  # An old PR updated recently must not end the scan.
+        self.history_stub(rows, more=True)
+        g = self.report()["github"]
+        self.assertEqual([g[k]["mergedPrs"] for k in
+            ("last24Hours", "last7Days", "last30Days")], [0, 1, 2])
+        self.assertTrue(g["totalsExact"])
 
     def test_rest_deduplication(self):
-        rows = [
-            dict(closedAt=TS, number=7, repository={"nameWithOwner": name})
-            for name in ["me/a", "me/a", "me/b"]
-        ]
+        rows = [self.merged_pr(1), self.merged_pr(1), self.merged_pr(2, repo="me/b")]
         (self.root / "rest").write_text(json.dumps(rows))
         self.gh(
-            'case "$*" in *"api user"*) echo me;; "search prs"*) cat "'
-            + str(self.root / "rest")
-            + '";; *) exit 1;; esac'
+            'case "$*" in *"api user"*) echo me;; *"search/issues"*".pull_request.merged_at"*) cat "'
+            + str(self.root / "rest") + '";; *) exit 1;; esac'
         )
         report = self.report()["github"]
-        self.assertEqual(
-            (report["source"], report["last24Hours"]["mergedPrs"]), ("rest", 2)
-        )
+        self.assertEqual((report["source"], report["last24Hours"]["mergedPrs"]), ("rest", 2))
+        self.assertFalse(report["totalsExact"])
+        self.assertTrue(report["truncated"])
 
     def test_github_timeout_reaps_child(self):
         self.gh('echo $$ > "' + str(self.root / "pid") + '"; exec sleep 60')
@@ -698,16 +713,7 @@ class CLI(unittest.TestCase):
                 self.until(lambda: "showing 7 days" in tmux("capture-pane", "-p"))
                 self.assertGreater(output.stat().st_size, before)
                 tmux("send-keys", "1")
-        nodes = [
-            dict(
-                __typename="PullRequest",
-                number=i + 1,
-                mergedAt=TS,
-                repository={"nameWithOwner": f"org/r{i}"},
-            )
-            for i in range(10)
-        ]
-        self.search_stub(count=10, nodes=nodes)
+        self.history_stub([self.merged_pr(i, repo=f"org/r{i}") for i in range(10)])
         tmux("resize-window", "-x", "100", "-y", "24")
         tmux("send-keys", "r")
         end = time.monotonic() + 5
@@ -763,7 +769,7 @@ class CLI(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("tmux"), "tmux needed for metric units")
     def test_unscaled_card_units(self):
-        self.search_stub()
+        self.history_stub([self.merged_pr(1)])
         self.log(self.projects, [claude(100, costUSD=9)])
         tmux = self.terminal([*COMMAND, "--compact"])
         subprocess.run([*tmux, "resize-window", "-x", "32", "-y", "6"], check=True)
@@ -778,8 +784,7 @@ class CLI(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("tmux"), "tmux needed for refresh fixture")
     def test_month_refresh_preserves_verified_count_and_accepts_new_totals(self):
-        self.search_stub(count=1373, repeat=True)
-        self.github_counts(129, 224, 1373)
+        self.history_stub([self.merged_pr(0)], more=True)
         tmux = self.terminal([*COMMAND, "--compact"])
 
         def send(*args):
@@ -790,12 +795,14 @@ class CLI(unittest.TestCase):
 
         send("resize-window", "-x", "40", "-y", "6")
         send("send-keys", "3")
+        self.until(lambda: "1 PR (partial)" in screen())
+        self.history_stub([self.merged_pr(i) for i in range(1373)])
+        send("send-keys", "r")
         self.until(lambda: "1,373 PRs" in screen())
-        self.gh("exit 1")
+        (self.root / "page-1").unlink()
         send("send-keys", "r")
         self.until(lambda: "1,373 PRs (stale)" in screen())
-        self.search_stub(count=1372, repeat=True)
-        self.github_counts(128, 223, 1372)
+        self.history_stub([self.merged_pr(i) for i in range(1372)])
         send("send-keys", "r")
         self.until(lambda: "1,372 PRs" in screen() and "(stale)" not in screen())
         send("send-keys", "q")

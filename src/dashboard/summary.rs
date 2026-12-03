@@ -41,11 +41,18 @@ fn values(app: &App) -> [String; 4] {
     let prs = app
         .last_confirmed_github
         .as_ref()
+        .or(data.github.as_ref())
         .map(|github| {
             let count = github.window(app.period).merged_prs;
             let unit = if count == 1 { "PR" } else { "PRs" };
-            let stale = if app.stale_prs() { " (stale)" } else { "" };
-            format!("{} {unit}{stale}", format_integer(count))
+            let status = if app.stale_prs() {
+                " (stale)"
+            } else if !github.totals_exact {
+                " (partial)"
+            } else {
+                ""
+            };
+            format!("{} {unit}{status}", format_integer(count))
         })
         .unwrap_or_else(|| "—".into());
     [

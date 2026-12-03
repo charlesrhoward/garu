@@ -1,6 +1,6 @@
 # Garu
 
-Garu is a terminal dashboard that shows the pull requests you merged alongside your Claude Code, Codex, and OpenCode usage over the last 24 hours, 7 days, and 30 days. Run `garu` for the interactive dashboard or `garu --json` for a report.
+Garu is a terminal dashboard that shows your authored pull requests that were merged alongside your Claude Code, Codex, and OpenCode usage over the last 24 hours, 7 days, and 30 days. Run `garu` for the interactive dashboard or `garu --json` for a report.
 
 ## Install
 
@@ -33,7 +33,7 @@ For a floating window inside tmux, run:
 tmux display-popup -E -w 64 -h 16 'garu --compact'
 ```
 
-Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. The PR card uses GitHub’s totals for each rolling window. A `partial` Shipping table means only some repository details arrived. If a refresh cannot confirm the total, the card labels the previous count `stale` when available. Small token counts include the word `tokens`, and larger counts use `k`, `m`, `b`, or `t`. The JSON report marks incomplete repository details with `truncated`, identifies confirmed PR totals with `totalsExact`, and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
+Pull request counts use your active GitHub CLI login. Token usage comes from local agent logs and remains available when GitHub is offline. Garu reads your merged PR history and counts each PR once by its merge timestamp, regardless of who merged it. When GitHub returns incomplete history or only search results are available, the counts and repository breakdown are partial. The PR card shows the last confirmed count as `stale` when available, or the observed count as `partial`. Small token counts include the word `tokens`, and larger counts use `k`, `m`, `b`, or `t`. The JSON report marks incomplete repository details with `truncated`, identifies confirmed PR totals with `totalsExact`, and lists unpriced models in each token window. Recorded costs, including zero, take precedence over estimates.
 
 ## Build and test
 
