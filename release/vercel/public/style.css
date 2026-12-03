@@ -28,6 +28,9 @@ html {
   scroll-padding-top: 24px;
 }
 body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
   margin: 0;
   background: var(--bg);
   color: var(--ink);
@@ -122,13 +125,18 @@ footer > a:last-child:hover {
   color: var(--green);
   margin-left: 4px;
 }
+main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
 .hero {
+  flex: 1 0 auto;
   position: relative;
   display: grid;
   isolation: isolate;
   align-items: center;
-  min-height: 540px;
-  padding-block: clamp(48px, 5vw, 84px) clamp(64px, 6vw, 96px);
+  padding-block: 16px 52px;
 }
 .hero-layout {
   position: relative;
@@ -481,6 +489,28 @@ footer .brand {
 footer > a:last-child {
   font: 12px var(--mono);
   color: var(--muted);
+}
+/* Fit the sample terminal to the space beside the headline on shorter desktops. */
+@media (min-width: 1001px) {
+  .hero-layout {
+    align-self: stretch;
+  }
+  #demo {
+    container: terminal-slot / size;
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+    min-block-size: 320px;
+  }
+  #terminal-demo {
+    inline-size: min(100%, calc((100cqh - 50px) * 1.6));
+  }
+  /* The 112-column sample has a wider aspect ratio than the 80-column sample. */
+  @container terminal-slot (min-width: 876px) and (min-height: 474px) {
+    #terminal-demo {
+      inline-size: min(100%, calc((100cqh - 50px) * 2.07));
+    }
+  }
 }
 @media (max-width: 1000px) {
   .hero-layout {
