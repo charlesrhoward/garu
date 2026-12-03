@@ -1,7 +1,30 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "redirects": [
-    { "source": "/", "destination": "https://garu-releases.hvm-strategies.workers.dev/install.sh", "permanent": false },
-    { "source": "/install.sh", "destination": "https://garu-releases.hvm-strategies.workers.dev/install.sh", "permanent": false }
-  ]
+    {
+      "source": "/",
+      "destination": "https://garu-releases.hvm-strategies.workers.dev/install.sh",
+      "permanent": false,
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?:curl|Wget|wget)/.*"
+        }
+      ],
+      "missing": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": ".*text/html.*"
+        }
+      ]
+    },
+    {
+      "source": "/install.sh",
+      "destination": "https://garu-releases.hvm-strategies.workers.dev/install.sh",
+      "permanent": false
+    }
+  ],
+  "outputDirectory": "public"
 }

@@ -65,7 +65,7 @@ python3 release/publish.py target
 
 The publisher uploads each binary at a URL containing its SHA-256 digest and checks the public download byte for byte. It then updates `install.sh` to activate the release. To roll back, republish the four saved binaries from the previous release.
 
-To deploy changes to the download Worker, run `wrangler deploy --config release/worker/wrangler.jsonc`. The `webrenew/garu-install` Vercel project serves the HTTPS redirects in `release/vercel/vercel.json`.
+To deploy changes to the download Worker, run `wrangler deploy --config release/worker/wrangler.jsonc`. The `webrenew/garu-install` Vercel project serves the [Garu homepage](https://garu.sh) from `release/vercel/public/` and redirects `/install.sh` to the download Worker. Deploy the website from `release/vercel/`.
 
 ## License
 
