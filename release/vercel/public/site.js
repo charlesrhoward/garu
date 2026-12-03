@@ -31,7 +31,11 @@ const reports = {
 const periods = document.querySelectorAll("[data-window]");
 function showReport(button) {
   const report = reports[button.dataset.window];
-  periods.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+  periods.forEach((item) =>
+    item.setAttribute("aria-pressed", String(item.dataset.window === button.dataset.window)),
+  );
+  document.getElementById("hero-merges").textContent = report.repos[0];
+  document.getElementById("hero-window").textContent = report.label;
   for (const metric of ["prs", "tokens", "output", "cost"]) {
     document.getElementById(metric).textContent = report[metric];
   }

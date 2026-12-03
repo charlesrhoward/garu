@@ -26,12 +26,14 @@
       ><style>
         .periods,
         .copy,
+        .playback,
         .demo-instruction {
           display: none;
         }
       </style></noscript
     >
     <script src="/site.js" defer></script>
+    <script src="/merge-graph.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -57,9 +59,42 @@
             ><a class="demo-link" href="#demo">Explore the demo <span aria-hidden="true">↓</span></a>
           </div>
         </div>
-        <div class="terrain" aria-hidden="true">
-          <img src="/assets/merge-terrain.webp" width="1140" height="712" alt="" fetchpriority="high" />
-        </div>
+        <figure class="merge-figure" aria-label="Pull request activity for the sample repository demo/atlas">
+          <figcaption class="graph-head">
+            <span class="repo-label"><i aria-hidden="true">⑂</i> demo<strong>/atlas</strong></span>
+            <span class="sample-tag">Sample history</span>
+          </figcaption>
+          <div
+            class="graph-stage"
+            role="img"
+            aria-label="Three example pull requests branch off and merge back into main."
+          >
+            <canvas id="merge-graph" aria-hidden="true"></canvas>
+            <noscript><img src="/assets/merge-history.png" alt="" /></noscript>
+          </div>
+          <div class="graph-summary">
+            <div class="merge-total">
+              <strong id="hero-merges">24</strong
+              ><span>PRs merged<br />in <span id="hero-window">7 days</span></span>
+            </div>
+            <div class="graph-controls">
+              <div class="periods" role="group" aria-label="Graph time window">
+                <button type="button" aria-pressed="false" data-window="day">24h</button>
+                <button type="button" aria-pressed="true" data-window="week">7d</button>
+                <button type="button" aria-pressed="false" data-window="month">30d</button>
+              </div>
+              <button
+                type="button"
+                class="playback"
+                aria-label="Pause animation"
+                title="Pause animation"
+                hidden
+              >
+                <i aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+        </figure>
       </section>
       <div class="compat">
         <div class="wrap integrations">

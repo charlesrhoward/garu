@@ -218,15 +218,115 @@ h2 span {
   margin-left: 6px;
   color: var(--green);
 }
-.terrain {
-  position: relative;
-  margin: 0 -4% 0 -8%;
-  pointer-events: none;
+.merge-figure {
+  min-width: 0;
+  margin: 0;
+  background: linear-gradient(145deg, #19221b, #111713 65%);
+  border: 1px solid #455241;
+  border-radius: 8px;
+  box-shadow: 0 18px 60px #0003;
+  overflow: hidden;
 }
-.terrain img {
+.graph-head,
+.graph-summary,
+.graph-controls,
+.repo-label,
+.merge-total {
+  display: flex;
+  align-items: center;
+}
+.graph-head,
+.graph-summary {
+  justify-content: space-between;
+  padding: 16px clamp(12px, 1.8vw, 26px);
+}
+.graph-head {
+  border-bottom: 1px solid #364033;
+}
+.repo-label {
+  font: 14px var(--mono);
+  color: var(--muted);
+}
+.repo-label strong {
+  color: var(--ink);
+  font-weight: 400;
+}
+.repo-label i {
+  font: 24px/1 var(--mono);
+  color: var(--green);
+  margin-right: 9px;
+}
+.sample-tag {
+  font: 10px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.graph-stage {
+  position: relative;
+  height: clamp(190px, 17vw, 255px);
+  background-color: #111814;
+}
+.graph-stage canvas,
+.graph-stage img {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+}
+.graph-stage img {
+  position: absolute;
+  inset: 0;
+  object-fit: fill;
+}
+.graph-summary {
+  border-top: 1px solid #364033;
+  gap: 10px;
+}
+.merge-total {
+  gap: 12px;
+}
+.merge-total strong {
+  font:
+    500 clamp(38px, 3.6vw, 54px) / 1 Geist,
+    sans-serif;
+  letter-spacing: -0.06em;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+.merge-total > span {
+  font: 11px/1.5 var(--mono);
+  color: var(--muted);
+}
+.graph-controls {
+  gap: 7px;
+}
+.playback {
+  width: 33px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+}
+.playback[hidden] {
+  display: none;
+}
+.playback:hover {
+  background: #29312a;
+}
+.playback i {
+  width: 9px;
+  height: 11px;
+  border-inline: 3px solid currentColor;
+}
+.playback[data-paused] i {
+  width: 0;
+  height: 0;
+  border: 0;
+  border-block: 6px solid transparent;
+  border-left: 9px solid currentColor;
 }
 .compat {
   border-block: 1px solid var(--line);
@@ -554,8 +654,11 @@ footer > a:last-child {
   .hero-copy > p {
     max-width: 345px;
   }
-  .terrain {
-    margin-inline: -10% -5%;
+  .graph-controls {
+    gap: 4px;
+  }
+  .graph-controls .periods button {
+    padding-inline: 6px;
   }
   .desktop {
     display: none;
@@ -600,10 +703,18 @@ footer > a:last-child {
   .hero-copy > p {
     max-width: 390px;
   }
-  .terrain {
-    width: min(100%, 420px);
-    align-self: center;
-    margin: -3px 0 -8px;
+  .merge-figure {
+    margin: 26px 0 10px;
+  }
+  .graph-head,
+  .graph-summary {
+    padding: 12px;
+  }
+  .graph-stage {
+    height: 177px;
+  }
+  .merge-total {
+    gap: 8px;
   }
   .integrations {
     display: block;
