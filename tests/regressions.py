@@ -73,6 +73,8 @@ class CLI(unittest.TestCase):
         )
         self.env = dict(
             os.environ,
+            HOME=str(self.root),
+            XDG_CONFIG_HOME=str(self.root / ".config"),
             PATH=str(self.root) + os.pathsep + os.environ["PATH"],
             GARU_CLAUDE_DIRS=str(self.projects.parent),
             GARU_CODEX_DIRS=str(self.sessions.parent),
@@ -261,6 +263,62 @@ class CLI(unittest.TestCase):
             (100, 0),
         )
         self.assertEqual(report[1]["sources"], 1)
+
+    def test_additional_local_sources(self):
+        def write(path, rows, document=None):
+            path = self.root / path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(document) if document is not None else
+                            "\n".join(json.dumps(row) for row in rows) + "\n")
+
+        gemini = dict(type="gemini", id="g1", model="known", timestamp=TS,
+                      tokens=dict(input=10, cached=3, output=4, thoughts=2, tool=1, total=17))
+        week = (NOW - dt.timedelta(days=3)).isoformat()
+        month = (NOW - dt.timedelta(days=12)).isoformat()
+        write(".gemini/tmp/project/chats/session-1.json", [],
+              dict(messages=[gemini, dict(gemini, id="g2", timestamp=week)]))
+        write(".gemini/tmp/project/chats/session-1.jsonl",
+              [gemini, {"$set": {"messages": [gemini]}}, dict(gemini, type="user", id="g3")])
+        pi = dict(type="message", id="abc", timestamp=TS,
+                  message=dict(role="assistant", model="known",
+                               usage=dict(input=7, cacheRead=3, cacheWrite=1, output=4,
+                                          totalTokens=15, cost=dict(total=0.25))))
+        write(".pi/agent/sessions/project/session.jsonl", [pi, pi, dict(pi, id="openclaw")])
+        write(".openclaw/agents/main/sessions/1.jsonl", [dict(pi, id="openclaw")])
+        qwen = dict(type="assistant", uuid="q1", timestamp=month, model="known",
+                    usageMetadata=dict(promptTokenCount=11, candidatesTokenCount=9,
+                                       thoughtsTokenCount=3, cachedContentTokenCount=5,
+                                       totalTokenCount=20))
+        write(".qwen/projects/test/chats/chat.jsonl", [qwen, qwen])
+        copilot = dict(type="session.usage_record", timestamp=TS, id="c",
+                       data=dict(usage=dict(inputTokens=18, outputTokens=7, cacheReadTokens=4,
+                                            cacheWriteTokens=2, reasoningTokens=3, cost=99)))
+        write(".copilot/session-state/one/events.jsonl", [
+            copilot, copilot, dict(copilot, type="session.shutdown"),
+            dict(copilot, id="old", timestamp=(NOW - dt.timedelta(days=32)).isoformat())])
+        for task, extension in enumerate(["saoudrizwan.claude-dev", "rooveterinaryinc.roo-cline",
+                                          "kilocode.kilo-code"]):
+            row = dict(type="say", say="api_req_started", ts=MS, modelInfo=dict(modelId="known"),
+                       text=json.dumps(dict(tokensIn=12, tokensOut=5, cacheReads=3, cacheWrites=2, cost=0.5)))
+            path = f".config/Code/User/globalStorage/{extension}/tasks/{task}/ui_messages.json"
+            write(path, [], [row, row, dict(row, say="text")])
+        tokens = self.report()["tokens"]
+        agents = {a["agent"]: a for a in tokens["agents"]}
+        def window(name, key="last24Hours"):
+            return agents[name][key]
+        expected = {"Gemini CLI": 17, "GitHub Copilot CLI": 25, "Pi": 15, "OpenClaw": 15,
+                    "Qwen Code": 0, "Cline": 22, "Roo Code": 17, "Kilo Code": 17}
+        self.assertEqual(len(agents), 11)
+        for name, total in expected.items():
+            self.assertEqual(window(name)["total"], total, name)
+        self.assertEqual(window("Pi")["estimatedCostUSD"], 0.25)
+        self.assertEqual(window("GitHub Copilot CLI")["output"], 4)
+        self.assertEqual(window("GitHub Copilot CLI")["estimatedCostUSD"], 0)
+        self.assertEqual(window("Cline")["input"], 12)
+        self.assertEqual(window("Roo Code")["input"], 7)
+        self.assertEqual(window("Qwen Code", "last30Days")["output"], 6)
+        self.assertEqual(window("Gemini CLI", "last7Days")["total"], 34)
+        self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20)
 
     def test_unknown_option(self):
         result = subprocess.run(

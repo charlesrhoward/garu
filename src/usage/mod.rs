@@ -2,6 +2,7 @@ mod aggregation;
 mod claude;
 mod codex;
 mod files;
+mod local;
 mod opencode;
 
 use std::{collections::BTreeSet, thread};
@@ -41,7 +42,7 @@ pub fn collect_token_usage(options: &CollectorOptions) -> Result<TokenMetrics> {
             )
         })
     };
-    let agents = thread::scope(|scope| {
+    let mut agents = thread::scope(|scope| {
         let codex = scope.spawn(|| codex::collect_codex_usage(&collector_options));
         let mut identities = std::collections::HashSet::new();
         let claude = safe(
@@ -54,6 +55,7 @@ pub fn collect_token_usage(options: &CollectorOptions) -> Result<TokenMetrics> {
         );
         vec![claude, safe("Codex", codex.join().unwrap()), opencode]
     });
+    agents.extend(local::collect(&collector_options));
     let mut last24_hours = TokenUsage::default();
     let mut last7_days = TokenUsage::default();
     let mut last30_days = TokenUsage::default();
