@@ -30,6 +30,8 @@ def fixtures(root):
     codex = root / "codex/sessions"
     claude.mkdir(parents=True)
     codex.mkdir(parents=True)
+    gemini = root / ".gemini/tmp/demo/chats"
+    gemini.mkdir(parents=True)
     prices = {"input": 0.000003, "output": 0.000015, "cacheRead": 0.0000003}
     (root / "prices").write_text(
         json.dumps(
@@ -52,6 +54,11 @@ def fixtures(root):
         ]:
             when = now - dt.timedelta(days=days)
             ts = when.isoformat()
+            gemini_turn = {
+                "id": f"gemini-{days}", "type": "gemini", "timestamp": ts, "model": "sample",
+                "tokens": {"input": volumes[2], "cached": volumes[2] // 2, "output": volumes[2] // 4},
+            }
+            (gemini / f"session-{days}.jsonl").write_text(json.dumps(gemini_turn) + "\n")
             for repo, count in zip(("atlas", "relay", "cli"), counts):
                 for _ in range(count):
                     number = len(nodes) + 1

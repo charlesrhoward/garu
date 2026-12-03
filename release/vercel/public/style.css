@@ -270,12 +270,17 @@ h2 span {
 .integrations {
   gap: clamp(24px, 6vw, 90px);
   min-height: 77px;
+  padding-block: 20px;
 }
 .micro {
   color: #a4afa6;
 }
+.integrations .micro {
+  flex: none;
+}
 .integrations ul {
-  gap: clamp(24px, 4.5vw, 74px);
+  flex-wrap: wrap;
+  gap: 10px clamp(16px, 2.6vw, 40px);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -574,7 +579,7 @@ footer > a:last-child {
     padding-block: 17px;
   }
   .integrations ul {
-    gap: clamp(15px, 6vw, 40px);
+    gap: 10px 20px;
     margin-top: 10px;
   }
   .integrations li {
