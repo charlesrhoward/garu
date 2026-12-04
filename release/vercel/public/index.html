@@ -42,7 +42,8 @@
         ><img src="/assets/garu.png" alt="" width="36" height="36" />garu</a
       >
       <nav aria-label="Main navigation">
-        <a class="source-link" href="https://github.com/charlesrhoward/garu"
+        <a href="https://github.com/charlesrhoward/garu#use">Docs</a
+        ><a class="source-link" href="https://github.com/charlesrhoward/garu"
           >GitHub <span aria-hidden="true">↗</span></a
         >
       </nav>
@@ -54,7 +55,7 @@
           <div class="hero-copy">
             <div class="eyebrow"><i aria-hidden="true"></i> Terminal dashboard</div>
             <h1 id="headline">See what<br />shipped<span>.</span></h1>
-            <p>Your merged pull requests, coding agent tokens, and estimated cost. All in your terminal.</p>
+            <p>Merged PRs, agent tokens, and estimated cost. One terminal dashboard.</p>
             <div class="actions">
               <div class="install-cta" id="install">
                 <div class="command">
@@ -69,7 +70,11 @@
                     aria-describedby="install-platforms command"
                     hidden
                   >
-                    <span>Copy</span>
+                    <svg class="icon-copy" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="9" y="9" width="12" height="12" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <svg class="icon-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
                   </button>
                   <span class="feedback" role="status"></span>
                 </div>
@@ -80,7 +85,9 @@
           <section id="demo" aria-label="Interactive terminal demo">
             <div id="terminal-demo">
               <div class="window">
+                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
                 <span>garu <span class="sample">/ sample session</span></span>
+                <span class="window-hint" aria-hidden="true" hidden>click a period · or press tab</span>
                 <div class="periods" role="group" aria-label="Sample time window" hidden>
                   <button type="button" data-window="0" aria-pressed="true">24h</button>
                   <button type="button" data-window="1" aria-pressed="false">7d</button>
@@ -95,7 +102,7 @@
                     fetchpriority="high"
                     width="1008"
                     height="486"
-                    alt="Garu’s 24-hour sample terminal shows 8 merged PRs, 1.4 million total tokens, 200 thousand output tokens, and an estimated cost of $5.34."
+                    alt="Garu’s 24-hour sample terminal shows 8 merged PRs across six repositories, 1.5 million total tokens, 225 thousand output tokens, and an estimated cost of $5.88."
                   />
                 </picture>
                 <div class="demo-screen" inert aria-hidden="true"></div>

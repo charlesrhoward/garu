@@ -117,9 +117,11 @@ footer > a:last-child:hover {
   color: var(--green);
 }
 .source-link {
-  border: 1px solid #475149;
-  border-radius: 5px;
-  padding: 8px 13px;
+  border: 1px solid #4a554c;
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: #101513d9;
+  backdrop-filter: blur(6px);
 }
 .source-link span {
   color: var(--green);
@@ -132,6 +134,8 @@ main {
 }
 .hero {
   flex: 1 0 auto;
+  max-block-size: 1040px;
+  overflow-x: clip;
   position: relative;
   display: grid;
   isolation: isolate;
@@ -142,7 +146,7 @@ main {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.9fr);
-  align-items: center;
+  align-items: start;
   gap: clamp(28px, 3vw, 56px);
 }
 .eyebrow,
@@ -199,13 +203,17 @@ h1 span {
   pointer-events: none;
   background: var(--bg) url("/assets/dither.png") center / cover no-repeat;
   image-rendering: pixelated;
-  mask-image: linear-gradient(to bottom, #0009, black 18%, black 80%, transparent);
+  /* Keep the artwork faint under the navigation so the links stay readable. */
+  mask-image: linear-gradient(to bottom, #0004, #0004 var(--mast-height), black 24%, black 78%, transparent);
 }
 .dither-field::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, #101513ee 0%, #101513de 30%, #10151344 51%, transparent 67%);
+  /* Darken behind the copy and the terminal; the artwork shows at the top-right. */
+  background:
+    radial-gradient(ellipse 34% 46% at 66% 60%, #101513e6 0%, #101513b0 45%, transparent 80%),
+    linear-gradient(90deg, #101513f2 0%, #101513e0 30%, #10151366 50%, transparent 70%);
 }
 .dither-field canvas {
   width: 100%;
@@ -215,9 +223,6 @@ h1 span {
 }
 .dither-field canvas[hidden] {
   display: none;
-}
-.compat {
-  border-block: 1px solid var(--line);
 }
 .integrations {
   --harness-gap: clamp(26px, 3vw, 44px);
@@ -250,8 +255,22 @@ h1 span {
   letter-spacing: -0.04em;
   color: #cdd5cc;
 }
+.integrations li {
+  color: #cdd5cc80;
+  transition: color 0.2s;
+}
 .integrations li img {
   object-fit: contain;
+  opacity: 0.5;
+  filter: grayscale(1);
+  transition: opacity 0.2s, filter 0.2s;
+}
+.integrations li:hover {
+  color: #cdd5cc;
+}
+.integrations li:hover img {
+  opacity: 1;
+  filter: none;
 }
 .integrations img[src$="/qwen-code.svg"] {
   filter: brightness(0) invert(1);
@@ -267,7 +286,10 @@ h1 span {
 @media (prefers-reduced-motion: no-preference) {
   .integrations[data-loop] .harness-viewport {
     overflow: hidden;
-    mask-image: linear-gradient(90deg, transparent, black 6%, black 94%, transparent);
+    mask-image: linear-gradient(90deg, transparent, black 11%, black 92%, transparent);
+  }
+  .integrations[data-loop] .harness-viewport:hover .harness-track {
+    animation-play-state: paused;
   }
   .integrations[data-loop] .harness-track {
     display: flex;
@@ -285,7 +307,7 @@ h1 span {
   border: 1px solid #425044;
   border-radius: 10px;
   overflow: hidden;
-  box-shadow: 0 15px 45px #0002;
+  box-shadow: 0 0 0 1px #0006, 0 30px 80px -10px #000d, 0 0 140px 30px #101513c0;
   font-family: var(--mono);
 }
 .window {
@@ -302,6 +324,45 @@ h1 span {
 .sample {
   color: var(--muted);
   font-size: 10px;
+}
+.window {
+  justify-content: flex-start;
+  gap: 16px;
+}
+.window-dots {
+  display: flex;
+  gap: 7px;
+}
+.window-dots i {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #3a443c;
+}
+.window-dots i:first-child {
+  background: var(--green);
+}
+.window-hint {
+  margin-left: auto;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #8d988f;
+}
+/* The terminal's own period row is the visible control. These buttons stay for
+   keyboard and screen reader users and appear when focused. */
+.periods:not(:focus-within) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.periods:focus-within {
+  margin-left: auto;
+}
+.window:has(.periods:focus-within) .window-hint {
+  display: none;
 }
 .demo-pane {
   position: relative;
@@ -368,8 +429,8 @@ h1 span {
 }
 #install-platforms {
   margin-top: 7px;
-  color: var(--muted);
-  font-size: 14px;
+  color: #acb7afcc;
+  font-size: 13px;
   line-height: 1.5;
 }
 .command {
@@ -398,10 +459,36 @@ code {
   color: var(--muted);
 }
 .copy {
-  border: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
   padding: 0;
+  border: 1px solid #c4fa7355;
+  border-radius: 4px;
   background: none;
-  color: inherit;
+  color: var(--green);
+  transition: background 0.16s;
+}
+.copy:hover {
+  background: #c4fa731a;
+}
+.copy svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.copy .icon-check,
+.copy.done .icon-copy {
+  display: none;
+}
+.copy.done .icon-check {
+  display: block;
 }
 .copy[hidden] {
   display: none;
@@ -411,18 +498,6 @@ code {
   position: absolute;
   inset: 0;
   border-radius: 5px;
-}
-.copy span {
-  display: block;
-  padding: 7px 10px;
-  border-radius: 3px;
-  background: var(--green);
-  color: var(--bg);
-  font-size: 13px;
-  font-weight: 650;
-}
-.copy:hover span {
-  background: #d4ff95;
 }
 .copy:focus-visible {
   outline: 0;
@@ -449,26 +524,17 @@ footer > a:last-child {
   font: 12px var(--mono);
   color: var(--muted);
 }
-/* Fit the sample terminal to the space beside the headline on shorter desktops. */
+/* On desktops the terminal runs off the right edge so its text stays legible. */
 @media (min-width: 1001px) {
-  .hero-layout {
-    align-self: stretch;
+  .hero-copy {
+    padding-top: 44px;
   }
   #demo {
-    container: terminal-slot / size;
-    align-self: stretch;
-    display: grid;
-    place-items: center;
-    min-block-size: 320px;
+    margin-right: calc((min(1600px, 100vw - clamp(48px, 5vw, 96px)) - 100vw) / 2);
   }
   #terminal-demo {
-    inline-size: min(100%, calc((100cqh - 50px) * 1.6));
-  }
-  /* The 112-column sample has a wider aspect ratio than the 80-column sample. */
-  @container terminal-slot (min-width: 876px) and (min-height: 474px) {
-    #terminal-demo {
-      inline-size: min(100%, calc((100cqh - 50px) * 2.07));
-    }
+    border-right: 0;
+    border-radius: 10px 0 0 10px;
   }
 }
 @media (max-width: 1000px) {
@@ -528,6 +594,9 @@ footer > a:last-child {
   }
   .periods button {
     padding: 5px 9px;
+  }
+  .window-hint {
+    display: none;
   }
   .micro,
   .eyebrow {

@@ -7,6 +7,7 @@ async function copyCommand() {
   try {
     await navigator.clipboard.writeText(command.textContent.trim());
     feedback.textContent = "Copied";
+    copyButton.classList.add("done");
   } catch {
     const range = document.createRange();
     range.selectNodeContents(command);
@@ -17,6 +18,7 @@ async function copyCommand() {
   }
   clearFeedback = setTimeout(() => {
     feedback.textContent = "";
+    copyButton.classList.remove("done");
   }, 3000);
 }
 copyButton.addEventListener("click", copyCommand);

@@ -171,4 +171,5 @@ async function loadDemo() {
     "Garu sample terminal. Use 1, 2, 3 or arrow keys for periods, C for compact, R to refresh, Q to quit. Shift Tab or Escape leaves the terminal.",
   );
   demo.querySelector(".periods").hidden = false;
+  demo.querySelector(".window-hint").hidden = false;
 }
