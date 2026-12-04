@@ -253,10 +253,8 @@ h1 span {
   font-size: 17px;
   font-weight: 580;
   letter-spacing: -0.04em;
-  color: #cdd5cc;
-}
-.integrations li {
-  color: #cdd5cc80;
+  /* Muted, but at least 4.5:1 against the background. */
+  color: #cdd5cc99;
   transition: color 0.2s;
 }
 .integrations li img {
@@ -312,11 +310,11 @@ h1 span {
 }
 .window {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
   min-height: 44px;
   padding: 4px 12px 4px 18px;
-  gap: 8px;
+  gap: 16px;
   background: #1c221e;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
@@ -324,10 +322,6 @@ h1 span {
 .sample {
   color: var(--muted);
   font-size: 10px;
-}
-.window {
-  justify-content: flex-start;
-  gap: 16px;
 }
 .window-dots {
   display: flex;
