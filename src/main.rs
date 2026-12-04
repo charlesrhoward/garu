@@ -27,6 +27,24 @@ fn main() {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn enable_space_efficient_allocator(args: &[String]) {
+    use std::{os::unix::process::CommandExt, process::Command};
+
+    if std::env::var_os("MallocSpaceEfficient").is_some() {
+        return;
+    }
+    // Apple's allocator reads this at startup. exec keeps the PID and terminal.
+    let error = match std::env::current_exe() {
+        Ok(exe) => Command::new(exe)
+            .args(args)
+            .env("MallocSpaceEfficient", "1")
+            .exec(),
+        Err(error) => error,
+    };
+    eprintln!("garu: continuing with the current allocator after restart failed: {error}");
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(unknown) = args.iter().find(|arg| {
@@ -46,17 +64,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    if std::env::var_os("MallocSpaceEfficient").is_none() {
-        use anyhow::Context;
-        use std::{os::unix::process::CommandExt, process::Command};
-
-        // Apple's allocator reads this at process startup. exec keeps the PID and terminal.
-        let error = Command::new(std::env::current_exe()?)
-            .args(&args)
-            .env("MallocSpaceEfficient", "1")
-            .exec();
-        return Err(error).context("could not restart Garu with the macOS allocator setting");
-    }
+    enable_space_efficient_allocator(&args);
     if args.iter().any(|arg| arg == "--json") {
         let data = collect_garu_data(&CollectorOptions::default())?;
         serde_json::to_writer_pretty(std::io::stdout().lock(), &data)?;
