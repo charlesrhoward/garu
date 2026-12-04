@@ -132,7 +132,7 @@ async function loadDemo() {
     if (event.key === "q" || (event.ctrlKey && event.key === "c")) quit();
     else if (event.ctrlKey) return;
     else if (/^[123]$/.test(event.key)) select(Number(event.key) - 1);
-    else if (event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey)) select(period + 1);
+    else if (event.key === "ArrowRight") select(period + 1);
     else if (event.key === "ArrowLeft") select(period - 1);
     else if (event.key === "c" && layout.full) {
       compact = !compact;
@@ -168,7 +168,8 @@ async function loadDemo() {
   pane.tabIndex = 0;
   pane.setAttribute(
     "aria-label",
-    "Garu sample terminal. Use 1, 2, 3 or arrow keys for periods, C for compact, R to refresh, Q to quit. Shift Tab or Escape leaves the terminal.",
+    "Garu sample terminal. Use 1, 2, 3 or arrow keys for periods, C for compact, R to refresh, Q to quit. Tab, Shift Tab or Escape leaves the terminal.",
   );
   demo.querySelector(".periods").hidden = false;
+  demo.querySelector(".window-hint").hidden = false;
 }

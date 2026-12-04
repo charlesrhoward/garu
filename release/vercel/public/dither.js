@@ -12,7 +12,8 @@ precision highp float;
 uniform float iTime;
 uniform vec3 iResolution;
 
-uniform float uCenter;
+uniform vec2 uCenter;
+uniform float uGain;
 
 uniform vec3 uBaseColor;
 uniform vec3 uAccentColor;
@@ -53,7 +54,7 @@ float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer2(a); }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec2 cell = floor(fragCoord);
-  vec2 p = (cell + 0.5 - vec2(uCenter, 0.50) * iResolution.xy) / iResolution.y;
+  vec2 p = (cell + 0.5 - uCenter * iResolution.xy) / iResolution.y;
 
   float t = iTime * 0.15;
   vec2 q = vec2(fbm(p * 2.0 + vec2(0.0, t)), fbm(p * 2.0 + vec2(5.2, 1.3) - t));
@@ -63,7 +64,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   float v = smoothstep(0.3, 0.8, f);
   v *= mix(0.7, 1.0, band);
   v *= 1.0 - 0.6 * dot(p, p);
-  v = clamp(v * 1.35, 0.0, 1.0);
+  v = clamp(v * 1.35 * uGain, 0.0, 1.0);
 
   float th = bayer8(cell) + 1.0 / 128.0;
 
@@ -130,6 +131,8 @@ void main() {
   const resolution = gl.getUniformLocation(program, "iResolution");
   const center = gl.getUniformLocation(program, "uCenter");
   const time = gl.getUniformLocation(program, "iTime");
+  // Slightly dimmed so the artwork frames the terminal instead of competing with it.
+  gl.uniform1f(gl.getUniformLocation(program, "uGain"), 0.95);
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   let visible = false;
   let animation = 0;
@@ -145,7 +148,8 @@ void main() {
     canvas.height = Math.max(1, Math.round(field.clientHeight / 3));
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform3f(resolution, canvas.width, canvas.height, 1);
-    gl.uniform1f(center, field.clientWidth < 620 ? 0.72 : 0.66);
+    // Keep the brightest area in the top-right corner, away from the terminal.
+    gl.uniform2f(center, field.clientWidth < 620 ? 0.84 : 0.8, 0.6);
     draw();
   }
   function tick(now) {
