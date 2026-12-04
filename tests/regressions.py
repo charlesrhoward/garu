@@ -107,6 +107,21 @@ class CLI(unittest.TestCase):
     def agent(self, index):
         return self.report()["tokens"]["agents"][index]
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS allocator setting")
+    def test_macos_allocator_default_and_override(self):
+        observed = self.root / "allocator-setting"
+        # Darwin ps reads the parent's exec-time environment from KERN_PROCARGS2.
+        self.gh(
+            'ps eww -p "$PPID" -o command= | tr " " "\\n" | '
+            'sed -n "s/^MallocSpaceEfficient=//p" > "$HOME/allocator-setting"\nexit 1'
+        )
+        self.env.pop("MallocSpaceEfficient", None)
+        self.report()
+        self.assertEqual(observed.read_text().strip(), "1")
+        self.env["MallocSpaceEfficient"] = "0"
+        self.report()
+        self.assertEqual(observed.read_text().strip(), "0")
+
     def test_claude_snapshots_cost_and_order(self):
         a, b = claude(80, costUSD=2), claude(100)
         b["timestamp"] = (NOW + dt.timedelta(seconds=1)).isoformat()
