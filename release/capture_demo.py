@@ -48,9 +48,9 @@ def fixtures(root):
         db.execute("create table message(id text, time_created integer, data text)")
         # Incremental samples produce nested day/week/month windows.
         for days, counts, volumes in [
-            (0.25, [5, 2, 1], [800000, 500000, 100000]),
-            (3, [19, 11, 4], [3800000, 2600000, 600000]),
-            (15, [72, 42, 20], [14400000, 8900000, 2300000]),
+            (0.25, [3, 1, 1, 1, 1, 1], [800000, 500000, 100000]),
+            (3, [12, 8, 6, 4, 3, 1], [3800000, 2600000, 600000]),
+            (15, [50, 32, 22, 14, 10, 6], [14400000, 8900000, 2300000]),
         ]:
             when = now - dt.timedelta(days=days)
             ts = when.isoformat()
@@ -59,7 +59,7 @@ def fixtures(root):
                 "tokens": {"input": volumes[2], "cached": volumes[2] // 2, "output": volumes[2] // 4},
             }
             (gemini / f"session-{days}.jsonl").write_text(json.dumps(gemini_turn) + "\n")
-            for repo, count in zip(("atlas", "relay", "cli"), counts):
+            for repo, count in zip(("atlas", "relay", "cli", "web", "infra", "docs"), counts):
                 for _ in range(count):
                     number = len(nodes) + 1
                     nodes.append(
@@ -295,8 +295,10 @@ def render_stills(data):
                         if mode == "compact" and "full" in layout:
                             pane.focus()
                             page.keyboard.press("c")
-                        for period, label in enumerate(("24h", "7d", "30d")):
-                            page.get_by_role("button", name=label, exact=True).click()
+                        for period in range(len(PERIODS)):
+                            # The window-bar buttons are visually hidden; drive the TUI keys.
+                            pane.focus()
+                            page.keyboard.press(str(period + 1))
                             expected = [
                                 re.sub(r"\x1b\[[0-9;:]*m", "", row).rstrip()
                                 for row in layout[mode][period]
