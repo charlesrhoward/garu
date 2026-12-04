@@ -25,6 +25,8 @@ garu --help     # List controls and data source overrides
 
 Press `1`, `2`, or `3` to switch time windows, `r` to refresh, and `q` to quit. The dashboard refreshes every five minutes.
 
+On macOS, Garu defaults to `MallocSpaceEfficient=1` to release more memory after each scan. To opt out for a run, use `MallocSpaceEfficient=0 garu`.
+
 Press `c` to hide or show the tables. Small windows automatically show just the metrics and restore the tables when enlarged. The cards use large digits with small baseline units and switch to text in a short pane. A cost of `$2,696+` appears as `$2.7k+` on the card. The Agent tokens table shows the full dollar amount. The `+` means some usage could not be priced.
 
 For a floating window inside tmux, run:
