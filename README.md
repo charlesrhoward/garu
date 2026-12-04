@@ -87,7 +87,7 @@ python3 release/publish.py target
 
 The publisher uploads each binary at a URL containing its SHA-256 digest and checks the public download byte for byte. It then updates `install.sh` to activate the release. To roll back, republish the four saved binaries from the previous release.
 
-To deploy changes to the download Worker, run `wrangler deploy --config release/worker/wrangler.jsonc`. The `webrenew/garu-install` Vercel project serves the [Garu homepage](https://garu.sh) from `release/vercel/public/` and redirects `/install.sh` to the download Worker. Deploy the website from `release/vercel/`.
+To deploy changes to the download Worker, run `wrangler deploy --config release/worker/wrangler.jsonc`. The `webrenew/garu-install` Vercel project serves the [Garu homepage](https://garu.sh) from `release/vercel/public/` and redirects `/install.sh` to the download Worker. The project is connected to this repository with `release/vercel` as its root directory. A commit to `main` that changes `release/vercel/` deploys to production, and a pull request that changes it gets a preview deployment. Vercel skips the build for commits that leave `release/vercel/` unchanged. Running `vercel deploy` from `release/vercel/` no longer works, because Vercel looks for the root directory inside the upload.
 
 To refresh the interactive website demo, run `python3 release/capture_demo.py /path/to/garu` with the released binary, tmux, Chrome, and Python Playwright installed. The script records synthetic sessions, checks every browser row against the terminal capture, and writes the frames and static previews to `release/vercel/public/assets/`. The browser replays the ANSI colors and glyphs with the bundled xterm.js 6.0.0.
 
