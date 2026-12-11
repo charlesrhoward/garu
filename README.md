@@ -48,6 +48,7 @@ Garu detects these sources on macOS and Linux. The rolling windows use the times
 | Claude Code | Claude profile project transcripts |
 | Codex | Codex session JSONL |
 | OpenCode | OpenCode SQLite messages |
+| Antigravity | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` (and `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`) |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json` and `.jsonl` |
 | GitHub Copilot CLI | Per-call `session.usage_record` events in `~/.copilot/session-state/*/events.jsonl` |
 | OpenClaw | `~/.openclaw/agents/*/sessions/*.jsonl` |

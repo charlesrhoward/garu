@@ -290,6 +290,21 @@ class CLI(unittest.TestCase):
                       tokens=dict(input=10, cached=3, output=4, thoughts=2, tool=1, total=17))
         week = (NOW - dt.timedelta(days=3)).isoformat()
         month = (NOW - dt.timedelta(days=12)).isoformat()
+        agy = dict(step_index=1, source="MODEL", type="PLANNER_RESPONSE", status="DONE",
+                   created_at=TS, model="known", input_tokens=10, cache_read_tokens=5,
+                   output_tokens=4)
+        write(".gemini/antigravity-cli/brain/conv-1/.system_generated/logs/transcript.jsonl", [
+            agy,
+            dict(agy, input_tokens=1, cache_read_tokens=0, output_tokens=0),
+            dict(step_index=0, source="USER", type="USER_INPUT", status="DONE", created_at=TS),
+            dict(agy, step_index=2, created_at=week, input_tokens=6, cache_read_tokens=3, output_tokens=2),
+            dict(agy, step_index=3, created_at=(NOW - dt.timedelta(days=32)).isoformat()),
+        ])
+        write(".gemini/antigravity/brain/conv-1/.system_generated/logs/transcript.jsonl", [agy])
+        write(".gemini/antigravity/brain/conv-2/.system_generated/logs/transcript.jsonl", [
+            dict(step_index=4, source="SYSTEM", type="CHECKPOINT", status="DONE",
+                 created_at=TS, input_tokens=2, cache_read_tokens=4, output_tokens=1),
+        ])
         write(".gemini/tmp/project/chats/session-1.json", [],
               dict(messages=[gemini, dict(gemini, id="g2", timestamp=week)]))
         write(".gemini/tmp/project/chats/session-1.jsonl",
@@ -341,11 +356,16 @@ class CLI(unittest.TestCase):
         agents = {a["agent"]: a for a in tokens["agents"]}
         def window(name, key="last24Hours"):
             return agents[name][key]
-        expected = {"Gemini CLI": 17, "GitHub Copilot CLI": 100, "Pi": 30, "OpenClaw": 15,
-                    "Qwen Code": 0, "Cline": 22, "Roo Code": 17, "Kilo Code": 17}
-        self.assertEqual(len(agents), 11)
+        expected = {"Antigravity": 26, "Gemini CLI": 17, "GitHub Copilot CLI": 100, "Pi": 30,
+                    "OpenClaw": 15, "Qwen Code": 0, "Cline": 22, "Roo Code": 17, "Kilo Code": 17}
+        self.assertEqual(len(agents), 12)
         for name, total in expected.items():
             self.assertEqual(window(name)["total"], total, name)
+        self.assertEqual(window("Antigravity")["input"], 12)
+        self.assertEqual(window("Antigravity")["cacheRead"], 9)
+        self.assertEqual(window("Antigravity")["output"], 5)
+        self.assertEqual(window("Antigravity")["unpricedModels"], ["unknown"])
+        self.assertEqual(window("Antigravity", "last7Days")["total"], 37)
         self.assertEqual(window("Pi")["estimatedCostUSD"], 0.50)
         self.assertEqual(window("GitHub Copilot CLI")["output"], 16)
         self.assertEqual(window("GitHub Copilot CLI")["estimatedCostUSD"], 0)
@@ -354,7 +374,53 @@ class CLI(unittest.TestCase):
         self.assertEqual(window("Roo Code", "last7Days")["total"], 17 + 19)
         self.assertEqual(window("Qwen Code", "last30Days")["output"], 6)
         self.assertEqual(window("Gemini CLI", "last7Days")["total"], 34)
-        self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20 + 19)
+        self.assertEqual(tokens["last30Days"]["total"], sum(expected.values()) + 17 + 20 + 19 + 11)
+
+    def test_antigravity_effort_model_pricing_and_warnings(self):
+        self.serve_prices({
+            "gemini/gemini-4-neon": dict(
+                input_cost_per_token=0.000003,
+                output_cost_per_token=0.000015,
+                cache_read_input_token_cost=0.00000015,
+            ),
+            "vertex_ai/gemini-4-neon": dict(
+                input_cost_per_token=0.000004,
+                output_cost_per_token=0.00002,
+                cache_read_input_token_cost=0.0000002,
+            ),
+            "claude-opus-4-6": dict(
+                input_cost_per_token=0.000005,
+                output_cost_per_token=0.000025,
+            ),
+        })
+        self.cache.unlink()
+        logs = self.root / ".gemini/antigravity-cli/brain/conv-live/.system_generated/logs"
+        logs.mkdir(parents=True)
+        transcript = self.log(logs, [
+            dict(step_index=1, source="MODEL", type="PLANNER_RESPONSE", status="DONE",
+                 created_at=TS, model="gemini-4-neon-high",
+                 input_tokens=1000, cache_read_tokens=2000, output_tokens=100),
+            dict(step_index=2, source="MODEL", type="PLANNER_RESPONSE", status="DONE",
+                 created_at=TS, model="claude-opus-4-6-high",
+                 input_tokens=1000, cache_read_tokens=0, output_tokens=100),
+            dict(step_index=3, source="SYSTEM", type="CHECKPOINT", status="DONE",
+                 created_at=TS, input_tokens=500, cache_read_tokens=1000, output_tokens=50),
+            b"{",
+        ], "transcript")
+        agent = next(a for a in self.report()["tokens"]["agents"] if a["agent"] == "Antigravity")
+        usage = agent["last24Hours"]
+        self.assertEqual(agent["sources"], 1)
+        self.assertEqual(
+            (usage["input"], usage["cacheRead"], usage["output"], usage["total"]),
+            (2500, 3000, 250, 5750),
+        )
+        self.assertAlmostEqual(
+            usage["estimatedCostUSD"],
+            1000 * 0.000003 + 2000 * 0.00000015 + 100 * 0.000015
+            + 1000 * 0.000005 + 100 * 0.000025,
+        )
+        self.assertEqual(usage["unpricedModels"], ["unknown"])
+        self.assertIn(f"Skipped 1 malformed records in {transcript}", agent["warnings"])
 
     @unittest.skipUnless(shutil.which("tmux"), "tmux not installed")
     def test_short_pane_agent_table(self):
@@ -365,7 +431,7 @@ class CLI(unittest.TestCase):
         self.addCleanup(subprocess.run, [*mux, "kill-server"], capture_output=True)
         def screen():
             return subprocess.check_output([*mux, "capture-pane", "-p"], text=True, env=self.env)
-        self.until(lambda: "+10 in --json" in screen())
+        self.until(lambda: "+11 in --json" in screen())
         rendered = screen()
         self.assertIn("GitHub Copilot CLI", rendered)
         self.assertNotIn("Qwen Code", rendered)

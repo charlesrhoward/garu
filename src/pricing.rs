@@ -232,13 +232,12 @@ fn codex_speed_multipliers(model: &str) -> Option<(Option<f64>, Option<f64>, Opt
     }
 }
 
-fn find_rate(table: &PricingTable, model: &str) -> Option<PricingRate> {
+fn lookup_rate(table: &PricingTable, model: &str) -> Option<PricingRate> {
     let bare = model.rsplit('/').next().unwrap_or(model);
-    let mut rate = table
+    table
         .rates
         .get(model)
         .or_else(|| table.rates.get(bare))
-        .cloned()
         .or_else(|| {
             table
                 .aliases
@@ -246,8 +245,29 @@ fn find_rate(table: &PricingTable, model: &str) -> Option<PricingRate> {
                 .or_else(|| table.aliases.get(bare))
                 .filter(|alias| !alias.is_empty())
                 .and_then(|alias| table.rates.get(alias))
-                .cloned()
-        })?;
+        })
+        .or_else(|| {
+            bare.starts_with("gemini-")
+                .then(|| format!("gemini/{bare}"))
+                .and_then(|key| table.rates.get(&key))
+        })
+        .cloned()
+}
+
+fn strip_effort_suffix(model: &str) -> Option<&str> {
+    let bare = model.rsplit('/').next().unwrap_or(model);
+    if !(bare.starts_with("gemini-") || bare.starts_with("claude-")) {
+        return None;
+    }
+    ["-none", "-low", "-medium", "-high", "-xhigh", "-max"]
+        .into_iter()
+        .find_map(|suffix| model.strip_suffix(suffix))
+}
+
+fn find_rate(table: &PricingTable, model: &str) -> Option<PricingRate> {
+    let bare = model.rsplit('/').next().unwrap_or(model);
+    let mut rate = lookup_rate(table, model)
+        .or_else(|| strip_effort_suffix(model).and_then(|base| lookup_rate(table, base)))?;
     if let Some((fast, flex, ultrafast)) = codex_speed_multipliers(bare) {
         rate.fast_multiplier = rate.fast_multiplier.or(fast);
         rate.flex_multiplier = rate.flex_multiplier.or(flex);
@@ -355,4 +375,70 @@ pub fn estimate_event_cost(event: &TokenEvent, pricing: Option<&PricingTable>) -
                     rate.long_cache_write1h.or(rate.long_cache_write),
                 ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table() -> PricingTable {
+        let mut rates = HashMap::new();
+        rates.insert(
+            "gemini/gemini-4-neon".into(),
+            PricingRate {
+                input: 3e-6,
+                output: 1.5e-5,
+                cache_read: Some(1.5e-7),
+                ..Default::default()
+            },
+        );
+        rates.insert(
+            "vertex_ai/gemini-4-neon".into(),
+            PricingRate {
+                input: 4e-6,
+                output: 2e-5,
+                cache_read: Some(2e-7),
+                ..Default::default()
+            },
+        );
+        rates.insert(
+            "claude-opus-4-6".into(),
+            PricingRate {
+                input: 5e-6,
+                output: 2.5e-5,
+                ..Default::default()
+            },
+        );
+        rates.insert(
+            "qwen9".into(),
+            PricingRate {
+                input: 1e-6,
+                output: 2e-6,
+                ..Default::default()
+            },
+        );
+        let mut aliases = HashMap::new();
+        aliases.insert("gemini-4-neon".into(), String::new());
+        PricingTable {
+            source: "test".into(),
+            fetched_at: "2026-12-11T00:00:00Z".into(),
+            rates,
+            aliases,
+        }
+    }
+
+    #[test]
+    fn resolves_gemini_canonical_and_effort_suffix_rates() {
+        let pricing = table();
+        let neon = find_rate(&pricing, "gemini-4-neon").expect("canonical gemini rate");
+        assert_eq!(neon.input, 3e-6);
+        let neon_high =
+            find_rate(&pricing, "gemini-4-neon-high").expect("effort-suffixed gemini rate");
+        assert_eq!(neon_high.input, 3e-6);
+        assert_eq!(neon_high.cache_read, Some(1.5e-7));
+        let claude_high =
+            find_rate(&pricing, "claude-opus-4-6-high").expect("effort-suffixed claude rate");
+        assert_eq!(claude_high.input, 5e-6);
+        assert!(find_rate(&pricing, "qwen9-max").is_none());
+    }
 }
