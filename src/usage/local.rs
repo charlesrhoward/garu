@@ -17,6 +17,7 @@ use crate::types::{AgentUsage, CollectorOptions, DAY_MS, TokenEvent, TokenUsage}
 
 #[derive(Clone, Copy)]
 enum Format {
+    Antigravity,
     Pi,
     Gemini,
     Qwen,
@@ -55,6 +56,19 @@ fn sources(home: &Path) -> Vec<Source> {
         patterns,
     };
     let mut sources = vec![
+        Source {
+            name: "Antigravity",
+            format: Format::Antigravity,
+            roots: [
+                ".gemini/antigravity-cli/brain",
+                ".gemini/antigravity/brain",
+                ".gemini/antigravity-ide/brain",
+            ]
+            .into_iter()
+            .map(|root| home.join(root))
+            .collect(),
+            patterns: &["*/.system_generated/logs/transcript.jsonl"],
+        },
         local(
             "Gemini CLI",
             Format::Gemini,
@@ -172,9 +186,34 @@ fn parse_turn(
     invalid: &mut usize,
 ) -> Option<TokenEvent> {
     let kind = v["type"].as_str()?;
-    let ts = timestamp(&v["timestamp"]).or_else(|| timestamp(&v["ts"]))?;
+    let ts = match format {
+        Format::Antigravity => timestamp(&v["created_at"]),
+        _ => timestamp(&v["timestamp"]).or_else(|| timestamp(&v["ts"])),
+    }?;
     let mut usage = TokenUsage::default();
     match format {
+        Format::Antigravity => {
+            usage.input = number(v, "input_tokens");
+            usage.cache_read = number(v, "cache_read_tokens");
+            usage.cache_write = number(v, "cache_write_tokens");
+            usage.output = number(v, "output_tokens");
+            let conversation = path
+                .ancestors()
+                .nth(3)
+                .and_then(Path::file_name)
+                .and_then(|s| s.to_str())?;
+            let step = v["step_index"]
+                .as_u64()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| index.to_string());
+            event(
+                format!("antigravity:{conversation}:{step}"),
+                ts,
+                &v["model"],
+                None,
+                usage,
+            )
+        }
         Format::Pi if kind == "message" && v["message"]["role"] == "assistant" => {
             let m = &v["message"];
             let u = &m["usage"];
