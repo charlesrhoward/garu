@@ -20,6 +20,7 @@ When upgrading from 0.1.0, update scripts and shell aliases to call `garu` and u
 garu            # Open the interactive dashboard
 garu --compact  # Open just the four metric cards
 garu --json     # Print a report for scripts or pipelines
+garu --update   # Update garu to the latest release
 garu --help     # List controls and data source overrides
 ```
 
