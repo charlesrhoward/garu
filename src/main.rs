@@ -5,6 +5,7 @@ mod github;
 mod loading;
 mod pricing;
 mod types;
+mod update;
 mod usage;
 
 use std::io::Write;
@@ -17,7 +18,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = concat!(
     "garu ",
     env!("CARGO_PKG_VERSION"),
-    "\n\nShipping and coding-agent usage in your terminal.\n\nUSAGE\n  garu              Open the terminal dashboard\n  garu --compact    Open just the four metric cards\n  garu --json       Print metrics as JSON\n  garu --help       Show this help\n  garu --version    Show the version\n\nDASHBOARD KEYS\n  Tab / left / right   Switch between 24 hours, 7 days, and 30 days\n  1 / 2 / 3            Select a time period directly\n  c                    Collapse or expand the tables in a full-size window\n  r                    Refresh metrics immediately\n  q / Ctrl+C           Quit\n\n  Metrics refresh automatically every 5 minutes without hiding the dashboard.\n\nDATA\n  Merged PRs authored by the active GitHub CLI account (@me).\n  Local token usage from Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Pi,\n  OpenClaw, Qwen Code, GitHub Copilot CLI, and the Cline, Roo Code and Kilo Code editor extensions.\n  Cached tokens are included. Repeated Claude messages and Codex snapshots are deduplicated.\n  Estimated USD costs use recorded costs when present and LiteLLM model prices\n  otherwise. JSON includes estimatedCostUSD and unpricedModels for every window.\n  Set GARU_PRICING_OFFLINE=1 to use only cached prices.\n\nLOCAL SOURCE OVERRIDES (platform path separator)\n  GARU_CLAUDE_DIRS   Claude profile directories; default: CLAUDE_CONFIG_DIR or ~/.claude*\n  GARU_CODEX_DIRS    Codex profile directories; default: CODEX_HOME or ~/.codex\n  GARU_OPENCODE_DBS  OpenCode database paths\n"
+    "\n\nShipping and coding-agent usage in your terminal.\n\nUSAGE\n  garu              Open the terminal dashboard\n  garu --compact    Open just the four metric cards\n  garu --json       Print metrics as JSON\n  garu --update     Update garu to the latest release\n  garu --help       Show this help\n  garu --version    Show the version\n\nDASHBOARD KEYS\n  Tab / left / right   Switch between 24 hours, 7 days, and 30 days\n  1 / 2 / 3            Select a time period directly\n  c                    Collapse or expand the tables in a full-size window\n  r                    Refresh metrics immediately\n  q / Ctrl+C           Quit\n\n  Metrics refresh automatically every 5 minutes without hiding the dashboard.\n\nDATA\n  Merged PRs authored by the active GitHub CLI account (@me).\n  Local token usage from Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Pi,\n  OpenClaw, Qwen Code, GitHub Copilot CLI, and the Cline, Roo Code and Kilo Code editor extensions.\n  Cached tokens are included. Repeated Claude messages and Codex snapshots are deduplicated.\n  Estimated USD costs use recorded costs when present and LiteLLM model prices\n  otherwise. JSON includes estimatedCostUSD and unpricedModels for every window.\n  Set GARU_PRICING_OFFLINE=1 to use only cached prices.\n\nLOCAL SOURCE OVERRIDES (platform path separator)\n  GARU_CLAUDE_DIRS   Claude profile directories; default: CLAUDE_CONFIG_DIR or ~/.claude*\n  GARU_CODEX_DIRS    Codex profile directories; default: CODEX_HOME or ~/.codex\n  GARU_OPENCODE_DBS  OpenCode database paths\n"
 );
 
 fn main() {
@@ -50,7 +51,7 @@ fn run() -> Result<()> {
     if let Some(unknown) = args.iter().find(|arg| {
         !matches!(
             arg.as_str(),
-            "--compact" | "--json" | "--help" | "-h" | "-v" | "--version"
+            "--compact" | "--json" | "--update" | "--help" | "-h" | "-v" | "--version"
         )
     }) {
         anyhow::bail!("Unknown option: {unknown}\n\n{HELP}");
@@ -62,6 +63,13 @@ fn run() -> Result<()> {
     if args.iter().any(|arg| arg == "--version" || arg == "-v") {
         println!("{VERSION}");
         return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--update") {
+        anyhow::ensure!(
+            args.len() == 1,
+            "--update cannot be combined with other options"
+        );
+        return update::run_update();
     }
     #[cfg(target_os = "macos")]
     enable_space_efficient_allocator(&args);

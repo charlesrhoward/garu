@@ -501,6 +501,119 @@ class CLI(unittest.TestCase):
         help_text = subprocess.check_output([*COMMAND, "--help"], text=True)
         self.assertEqual(help_text.splitlines()[0], f"garu {version}")
         self.assertIn("garu --json", help_text)
+        self.assertIn("garu --update", help_text)
+
+    def test_self_update(self):
+        if IS_BUN:
+            self.skipTest("Rust self-update")
+        import hashlib
+        import http.server
+        import platform
+        import threading
+
+        targets = {
+            ("Darwin", "arm64"): "aarch64-apple-darwin",
+            ("Darwin", "x86_64"): "x86_64-apple-darwin",
+            ("Linux", "aarch64"): "aarch64-unknown-linux-musl",
+            ("Linux", "arm64"): "aarch64-unknown-linux-musl",
+            ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
+            ("Linux", "amd64"): "x86_64-unknown-linux-musl",
+        }
+        target = targets.get((platform.system(), platform.machine()))
+        if target is None:
+            self.skipTest(f"unsupported platform {(platform.system(), platform.machine())}")
+
+        install_dir = self.root / "bin"
+        install_dir.mkdir()
+        exe = install_dir / "garu"
+        shutil.copy2(COMMAND[0], exe)
+        link = install_dir / "garu-link"
+        link.symlink_to(exe)
+        original_bytes = exe.read_bytes()
+        original_digest = hashlib.sha256(original_bytes).hexdigest()
+
+        state = {"script": "", "binary": b"", "binary_hits": 0}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(inner):
+                if inner.path == "/install.sh":
+                    inner.send_response(200)
+                    inner.end_headers()
+                    inner.wfile.write(state["script"].encode())
+                elif inner.path.startswith("/bin/"):
+                    state["binary_hits"] += 1
+                    inner.send_response(200)
+                    inner.end_headers()
+                    inner.wfile.write(state["binary"])
+                else:
+                    inner.send_response(404)
+                    inner.end_headers()
+
+            def log_message(inner, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        env = dict(
+            self.env,
+            GARU_RELEASE_ORIGIN=f"http://127.0.0.1:{server.server_port}",
+        )
+
+        # Reject combining --update with other options.
+        bad_flags = subprocess.run(
+            [str(link), "--update", "--json"], env=env, capture_output=True, text=True
+        )
+        self.assertNotEqual(bad_flags.returncode, 0)
+        self.assertIn("--update cannot be combined", bad_flags.stderr)
+
+        # Already up to date: matching SHA-256 skips downloading the binary.
+        state["script"] = f"        target={target}; digest={original_digest} ;;\n"
+        up_to_date = subprocess.run(
+            [str(link), "--update"], env=env, capture_output=True, text=True
+        )
+        self.assertEqual(up_to_date.returncode, 0, up_to_date.stderr)
+        self.assertIn("already up to date", up_to_date.stdout)
+        self.assertEqual(state["binary_hits"], 0)
+        self.assertEqual(exe.read_bytes(), original_bytes)
+
+        # Missing/malformed digest fails cleanly without touching the binary.
+        state["script"] = f"        target={target}; digest=not-a-digest ;;\n"
+        bad_manifest = subprocess.run(
+            [str(link), "--update"], env=env, capture_output=True, text=True
+        )
+        self.assertNotEqual(bad_manifest.returncode, 0)
+        self.assertIn("valid digest", bad_manifest.stderr)
+        self.assertEqual(exe.read_bytes(), original_bytes)
+
+        # Checksum mismatch refuses replacement and leaves original binary intact.
+        new_payload = b"#!/bin/sh\necho 9.9.9\n"
+        new_digest = hashlib.sha256(new_payload).hexdigest()
+        state["script"] = f"        target={target}; digest={new_digest} ;;\n"
+        state["binary"] = b"corrupted-binary"
+        mismatch = subprocess.run(
+            [str(link), "--update"], env=env, capture_output=True, text=True
+        )
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("Checksum mismatch", mismatch.stderr)
+        self.assertEqual(exe.read_bytes(), original_bytes)
+
+        # Valid update replaces the symlink target atomically and preserves the symlink.
+        state["binary"] = new_payload
+        updated = subprocess.run(
+            [str(link), "--update"], env=env, capture_output=True, text=True
+        )
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        self.assertIn("-> 9.9.9", updated.stdout)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(exe.read_bytes(), new_payload)
+        self.assertEqual(
+            subprocess.check_output([str(link), "--version"], text=True).strip(),
+            "9.9.9",
+        )
 
     def serve_prices(self, feed):
         import http.server
