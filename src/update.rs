@@ -87,6 +87,9 @@ fn install_binary(exe: &Path, bytes: &[u8]) -> Result<()> {
             .set_permissions(fs::Permissions::from_mode(0o755))
             .context("Cannot set executable permissions on updated binary")?;
     }
+    temp.as_file()
+        .sync_all()
+        .context("Cannot sync downloaded garu binary")?;
     temp.persist(exe)
         .map_err(|error| error.error)
         .with_context(|| format!("Cannot replace {}", exe.display()))?;
@@ -159,19 +162,26 @@ pub fn run_update() -> Result<()> {
 
     install_binary(&exe, &downloaded)?;
 
-    match installed_version(&exe) {
-        Some(new_version) if new_version != VERSION => {
-            println!(
-                "Updated garu {VERSION} -> {new_version} ({})",
+    let Some(new_version) = installed_version(&exe) else {
+        if let Err(restore_err) = install_binary(&exe, &current_bytes) {
+            bail!(
+                "Updated binary failed `--version` check and restoring {} also failed: {restore_err}",
                 exe.display()
             );
         }
-        Some(new_version) => {
-            println!("Updated garu {new_version} ({})", exe.display());
-        }
-        None => {
-            println!("Updated garu ({})", exe.display());
-        }
+        bail!(
+            "Updated binary failed `--version` check; restored previous binary at {}",
+            exe.display()
+        );
+    };
+
+    if new_version != VERSION {
+        println!(
+            "Updated garu {VERSION} -> {new_version} ({})",
+            exe.display()
+        );
+    } else {
+        println!("Updated garu {new_version} ({})", exe.display());
     }
     Ok(())
 }

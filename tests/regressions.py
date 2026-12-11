@@ -601,7 +601,20 @@ class CLI(unittest.TestCase):
         self.assertIn("Checksum mismatch", mismatch.stderr)
         self.assertEqual(exe.read_bytes(), original_bytes)
 
+        # Broken binary that fails --version rolls back to the original binary.
+        broken_payload = b"#!/bin/sh\nexit 1\n"
+        broken_digest = hashlib.sha256(broken_payload).hexdigest()
+        state["script"] = f"        target={target}; digest={broken_digest} ;;\n"
+        state["binary"] = broken_payload
+        rolled_back = subprocess.run(
+            [str(link), "--update"], env=env, capture_output=True, text=True
+        )
+        self.assertNotEqual(rolled_back.returncode, 0)
+        self.assertIn("restored previous binary", rolled_back.stderr)
+        self.assertEqual(exe.read_bytes(), original_bytes)
+
         # Valid update replaces the symlink target atomically and preserves the symlink.
+        state["script"] = f"        target={target}; digest={new_digest} ;;\n"
         state["binary"] = new_payload
         updated = subprocess.run(
             [str(link), "--update"], env=env, capture_output=True, text=True
